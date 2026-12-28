@@ -67,6 +67,17 @@ public class EmailReportRepository : IEmailReportRepository
             SELECT SCOPE_IDENTITY();", history);
     }
 
+    // True once a daily summary was attempted for the group on that day (server local time).
+    public async Task<bool> HasDailySummaryAsync(int groupId, DateTime day)
+    {
+        using var conn = _factory.CreateCentralConnection();
+        return await conn.ExecuteScalarAsync<int>(@"
+            SELECT COUNT(1) FROM EmailReportHistory
+            WHERE GroupId = @GroupId AND ReportType = 'DailySummary'
+              AND SentAt >= @From AND SentAt < @To",
+            new { GroupId = groupId, From = day.Date, To = day.Date.AddDays(1) }) > 0;
+    }
+
     public async Task<IEnumerable<EmailReportHistory>> GetHistoryAsync(int count = 100)
     {
         using var conn = _factory.CreateCentralConnection();

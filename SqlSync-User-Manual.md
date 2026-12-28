@@ -94,7 +94,7 @@ SqlSync solves this by treating the primary replica as the source of truth and c
 - Synchronizes Server Role memberships
 - Synchronizes SQL Agent Operators and Alerts
 - Synchronizes SQL Agent Jobs (created disabled on secondaries)
-- Synchronizes Linked Server definitions (self-mapping logins only)
+- Synchronizes Linked Server definitions (without password-based login mappings)
 - Detects AG role mismatches and alerts administrators
 - Suspends sync automatically if the source instance is no longer the primary
 - Sends HTML email reports after each sync, on a daily schedule, or on demand
@@ -105,7 +105,7 @@ SqlSync solves this by treating the primary replica as the source of truth and c
 - SqlSync does **not** manage AG group configuration itself
 - SqlSync does **not** perform automatic failover or DNS/listener changes
 - SqlSync does **not** sync Database Mail configuration
-- SqlSync does **not** sync linked server password-based login mappings — SQL Server does not expose these credentials; only self-mapping logins are transferred
+- SqlSync does **not** sync linked server password-based login mappings — SQL Server does not expose these credentials. New linked servers get a self-mapping login only
 - SqlSync does **not** store or transmit login passwords in plaintext — only hashed credentials are used
 
 ## 2. System Requirements
@@ -634,7 +634,7 @@ Repeat Step 2 for each secondary AG node, setting **Role** to `Secondary`.
 
 1. Click **History** in the navigation bar
 2. Find the sync run for your group
-3. Click **Details** to see item-level results — each login, job, operator, etc. that was created or updated
+3. Click **Details** to see item-level results — each login, job, operator, etc. that was created, updated or failed
 
 ## 5. Web Portal User Guide
 
@@ -781,7 +781,7 @@ Click **Details** on any row to see item-level results:
 | Object Name | The specific object that was processed |
 | Target Instance | Which secondary was the target |
 | Action | Created / Updated / Skipped / Failed |
-| Message | Error details if the action was Failed |
+| Message | What was done, or the error if the action was Failed |
 
 ### 5.7 Email Reports
 
@@ -799,7 +799,7 @@ Click **Details** on any row to see item-level results:
 | Mail Profile Name | SQL Server Database Mail profile to use (must exist on Central SQL Server) |
 | Send After Sync | `Always` — send after every sync; `OnFailure` — only when errors occur |
 | Daily Summary Enabled | Send a daily summary email |
-| Daily Summary Time | Time of day to send the daily summary (e.g., `07:00`) |
+| Daily Summary Time | Time of day to send the daily summary (e.g., `07:00`), in the Worker server's local time. It is sent once a day, at or shortly after this time. |
 
 #### Actions
 
@@ -835,9 +835,9 @@ Access via **Sync Groups > Configure**.
 | `SyncOperators` | Boolean | `true` | Synchronize SQL Agent Operators |
 | `SyncAlerts` | Boolean | `true` | Synchronize SQL Agent Alerts |
 | `SyncJobs` | Boolean | `true` | Synchronize SQL Agent Jobs (created disabled on secondaries) |
-| `SyncLinkedServers` | Boolean | `true` | Synchronize Linked Server definitions from primary to secondary. Only self-mapping logins are synced; password-based login mappings cannot be transferred (SQL Server does not expose them). Linked servers are dropped and re-created on the secondary during sync — any manual login mappings on the secondary will be lost. |
+| `SyncLinkedServers` | Boolean | `true` | Synchronize Linked Server definitions from primary to secondary. Password-based login mappings cannot be transferred (SQL Server does not expose them). A linked server is dropped and re-created on the secondary only when its connection definition differs from the primary; any manual login mappings on it are then lost. |
 | `IntervalMinutes` | Integer | `60` | How often the Worker Service runs scheduled syncs for this group |
-| `ExcludeLoginList` | JSON Array | `[]` | Logins to exclude from sync. Example: `["ReportingUser","OldAppLogin"]` |
+| `ExcludeLoginList` | JSON Array | `[]` | Logins to exclude from login and server role sync. Example: `["ReportingUser","OldAppLogin"]` |
 | `ExcludeJobList` | JSON Array | `[]` | Jobs to exclude from sync. Example: `["Temp Rebuild Job","Dev Only Job"]` |
 
 **ExcludeLoginList example:**
@@ -878,11 +878,16 @@ If the detected role differs from the stored `Role`, a mismatch is recorded in `
 
 ### Automatic Sync Suspension
 
-Before each sync run, the Worker Service checks whether the configured primary instance reports `role_desc = 'PRIMARY'` from the live AG query. If it reports `SECONDARY`, the sync run is recorded as **Skipped** with the message:
+Before each scheduled or manual sync, SqlSync checks two things about the source instance: its **Role** in SqlSync, and its live AG role on the server. If either one is not Primary, nothing is copied and the run is recorded as **Skipped** with the reason. For example:
 
-> `Sync Skipped: source instance Role is Secondary`
+> `Source instance 'SQL-NODE1' is set as Primary, but its live AG role is SECONDARY. Sync skipped — possible failover.`
 
 This prevents the system from syncing data in the wrong direction after a failover.
+
+- If the live role cannot be read, for example because the server is down or the login lacks `VIEW SERVER STATE`, the run is recorded as **Failed** and nothing is copied.
+- A standalone instance (not in an AG) is synced based on its **Role** in SqlSync alone.
+- If the source is in several AGs, it counts as Primary while it is primary for at least one of them. After a failover of only some AGs, check the direction yourself.
+- A secondary that turns out to be the same server as the source is not synced. Register each server by its own name, not by the AG listener.
 
 ### Post-Failover Administrator Steps
 
@@ -896,9 +901,13 @@ After confirming a failover has occurred:
 
 **Step 4:** Edit the new primary instance. Change its **Role** to `Primary`. Save. *(Alternatively, use the* ***Fix Role*** *button — it queries the live AG state and updates the role automatically.)*
 
-**Step 5:** Navigate to **Sync Groups**. Edit each affected sync group. Change the **Primary Instance** to the newly promoted node. Save.
+**Step 5:** On the new primary, enable the SQL Agent jobs that should run there. SqlSync keeps jobs disabled on secondaries, so they are all disabled after a failover. Use the job list on the old primary to see which ones were enabled.
 
-**Step 6:** Sync resumes automatically on the next scheduled interval, or click **Sync Now** to sync immediately.
+> **Important:** Do this before Step 6. Once sync runs in the new direction, it disables the jobs on the old primary, and that list is no longer available there. The jobs it switched off are then listed in the sync history as "Disabled job on secondary".
+
+**Step 6:** Navigate to **Sync Groups**. Edit each affected sync group. Change the **Primary Instance** to the newly promoted node. Save.
+
+**Step 7:** Sync resumes automatically on the next scheduled interval, or click **Sync Now** to sync immediately.
 
 ### The Fix Role Button
 
@@ -1108,9 +1117,9 @@ SqlSync reads hashed passwords from `sys.sql_logins` on the primary using `LOGIN
 
 ### Linked Server Security Limitations
 
-SQL Server does not expose linked server remote login passwords through any system view or DMV. As a result, SqlSync can only synchronize **self-mapping** login entries (where `uses_self_credential = 1`). Password-based login mappings added via `sp_addlinkedsrvlogin` with explicit credentials must be re-created manually on each secondary after sync.
+SQL Server does not expose linked server remote login passwords through any system view or DMV. As a result, SqlSync gives each linked server it creates a **self-mapping** login only, so connections use the caller's own credentials. Password-based login mappings must be added manually on each secondary with `sp_addlinkedsrvlogin`.
 
-Additionally, because SQL Server provides no `sp_updatelinkedserver` procedure, SqlSync must **drop and re-create** linked servers on the secondary during sync. This means any manual login mappings previously configured on the secondary will be lost. If your linked servers require explicit credential mappings, re-apply them after each sync or exclude those linked servers from synchronization.
+These manual mappings are kept as long as the connection definition (provider, data source, catalog, provider string or location) is the same on both servers. If the definition changes on the primary, SqlSync must **drop and re-create** the linked server on the secondary, and its manual mappings are lost. Add them again after such a change. The sync history shows it as "login mappings reset to self-mapping".
 
 ## 11. Sync Technical Reference
 
@@ -1121,7 +1130,8 @@ SqlSync reads all SQL and Windows logins from the primary via `sys.server_princi
 - **SID is preserved:** The login is created on the secondary with `SID = <original SID>`. This prevents orphaned database users after failover, since database users are mapped to logins by SID.
 - **Hashed passwords:** SQL logins are created using `CREATE LOGIN ... WITH PASSWORD = <hash> HASHED, SID = <sid>`.
 - **Windows logins:** Created with `CREATE LOGIN [DOMAIN\User] FROM WINDOWS`.
-- **Existing logins:** If the login already exists but with a different password hash or properties, it is updated using `ALTER LOGIN`.
+- **Existing logins:** If the login already exists but with a different password hash or properties, it is updated using `ALTER LOGIN`. This covers the password, password policy, default database and enabled state.
+- **Different SID:** If a SQL login exists on the secondary with a different SID, SqlSync reports it as **Failed** in every run and does not change the SID. Fixing it means dropping the login, so a DBA must do it. See [Section 13](#13-troubleshooting).
 
 **Automatically excluded logins (regardless of ExcludeLoginList):**
 
@@ -1137,7 +1147,7 @@ User-defined server roles are synchronized by:
 1. Creating any roles that exist on primary but not on secondary
 2. Querying role membership on primary and ensuring the same members exist on secondary
 
-Built-in server roles (`sysadmin`, `dbcreator`, etc.) are not created but their membership may be synchronized.
+Built-in server roles (`sysadmin`, `dbcreator`, etc.) are not created, but their membership is synchronized. Logins in `ExcludeLoginList` are never added to a role. SqlSync does not remove members from roles on the secondary.
 
 ### Operator and Alert Sync
 
@@ -1147,22 +1157,28 @@ SQL Agent Operators and Alerts are read from `msdb.dbo.sysoperators` and `msdb.d
 
 SQL Agent Jobs are read from `msdb.dbo.sysjobs` on the primary. For each job:
 
-- The job is created on the secondary using `sp_add_job` with all steps, schedules, and settings
+- The job is created on the secondary with its steps, schedules, start step, notifications, step database user and step proxy
+- If the definition differs from the primary, the job is dropped and recreated in one transaction. If that fails, the existing job stays as it was
 - The job is created with **`@enabled = 0`** **(disabled)** to prevent it from running on the secondary while it is not the primary
-- After failover and role update, the DBA must manually enable jobs on the new primary as needed
+- If a job with the same name is enabled on the secondary, it is **disabled**. To let a job run on both servers, such as a local backup job, add it to `ExcludeJobList`
+- After a failover, the DBA must enable jobs on the new primary. See [Section 7](#7-always-on-failover-handling)
+- `syspolicy_purge_history` is never synchronized, because SQL Server creates its own copy on every instance
+- **Missing proxy:** If a step uses a SQL Agent proxy that does not exist on the secondary, the job is reported as **Failed** and not changed. Create the proxy there first
+- **Missing operator:** Notifications to an operator that does not exist on the secondary are switched off in the secondary's copy
 - **Owner fallback:** If the job owner login does not exist on the secondary, the job owner is set to `sa`. This is why Login sync must run before Job sync.
 
 ### Linked Server Sync
 
 When `SyncLinkedServers` is enabled, SqlSync reads linked server definitions from `sys.servers` on the primary (filtering to `is_linked = 1`). For each linked server:
 
-- The linked server definition is read including provider, data source, product name, catalog, and provider string
-- Self-mapping login entries are read from `sys.linked_logins` (where `uses_self_credential = 1`)
-- On the secondary, the linked server is **dropped** (if it exists) and **re-created** using `sp_addlinkedserver`
-- Self-mapping logins are re-applied using `sp_addlinkedsrvlogin`
+- The definition and server options are read from both servers and compared
+- If they are the same, nothing is changed on the secondary
+- If only server options differ (such as RPC or timeouts), they are changed in place with `sp_serveroption`, and login mappings are kept
+- If the connection definition differs (provider, data source, catalog, provider string or location), the linked server is **dropped** and **re-created** using `sp_addlinkedserver`
+- A new or re-created linked server gets a self-mapping login using `sp_addlinkedsrvlogin`
 - **Password-based login mappings are not synced** because SQL Server does not expose remote login passwords through any system view
 
-> **Warning:** Because linked servers are dropped and re-created (no `sp_updatelinkedserver` exists), any manual login mappings on the secondary are lost during sync. Re-apply explicit credential mappings after sync if needed.
+> **Warning:** When a linked server is re-created, any manual login mappings on the secondary are lost. Add them again afterwards.
 
 ### Sync Order
 
@@ -1244,7 +1260,7 @@ The AG role check interval is configured separately from the sync interval:
 
 ## 13. Troubleshooting
 
-### "Sync Skipped: source instance Role is Secondary"
+### "Sync skipped — possible failover"
 
 **Cause:** A failover has occurred. The instance configured as Primary in the sync group is now a Secondary.
 
@@ -1262,15 +1278,16 @@ The AG role check interval is configured separately from the sync interval:
 4. Check `msdb.dbo.sysmail_event_log` for error messages
 5. Verify the SQL Agent account has access to the mail profile
 
-### Login Sync Fails: "Login already exists" / SID Conflict
+### Login Sync Fails: "SID differs for login"
 
 **Cause:** The login was manually created on the secondary with a different SID than the primary.
 
 **Resolution:**
 
-1. Drop the conflicting login from the secondary: `DROP LOGIN [LoginName];`
-2. Re-run the sync — SqlSync will recreate it with the correct SID from the primary
-3. Reassign any database users on the secondary that were mapped to the old login
+1. On the secondary, note any server permissions that were granted directly to the login. Server role memberships are copied from the primary, but direct permissions are not
+2. Drop the conflicting login from the secondary: `DROP LOGIN [LoginName];`
+3. Re-run the sync — SqlSync will recreate it with the correct SID from the primary
+4. Grant the noted permissions again, and reassign any users in databases outside the AG that were mapped to the old login
 
 ### Job Sync Fails: Owner Login Not Found
 
@@ -1312,12 +1329,12 @@ The AG role check interval is configured separately from the sync interval:
 
 ### Linked Server Sync: Login Mappings Missing After Sync
 
-**Cause:** SqlSync drops and re-creates linked servers during sync. Password-based login mappings cannot be transferred because SQL Server does not expose remote login passwords.
+**Cause:** The linked server is new on the secondary, or its connection definition changed and SqlSync re-created it. Password-based login mappings cannot be transferred because SQL Server does not expose remote login passwords.
 
 **Resolution:**
 
-1. After sync, manually re-create any required password-based login mappings on the secondary using `sp_addlinkedsrvlogin`
-2. Alternatively, exclude linked servers that require explicit credential mappings from sync by disabling `SyncLinkedServers` or managing them manually
+1. Add the required password-based login mappings on the secondary using `sp_addlinkedsrvlogin`. Later syncs keep them unless the connection definition changes again
+2. Alternatively, turn off `SyncLinkedServers` for the group and manage its linked servers manually
 
 ### Build Error: NU1605 Package Downgrade
 

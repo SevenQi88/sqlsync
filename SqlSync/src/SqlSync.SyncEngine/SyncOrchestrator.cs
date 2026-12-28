@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using SqlSync.Core.Interfaces;
 using SqlSync.Core.Models;
+using SqlSync.Data;
 using SqlSync.SyncEngine.Models;
 using SqlSync.SyncEngine.Modules;
 
@@ -13,19 +14,24 @@ public class SyncOrchestrator
     private readonly ISyncHistoryRepository _historyRepo;
     private readonly IEmailReportService _emailService;
     private readonly ILogger<SyncOrchestrator> _logger;
+    private readonly ILoggerFactory _loggerFactory;
+
+    // Reads an instance's live server name and AG role. Replaceable so tests can simulate a failover.
+    private Func<string, string, Task<AgRoleProbe>> _probe = AgRoleProbe.QueryAsync;
 
     public SyncOrchestrator(
         ISyncGroupRepository groupRepo,
         IInstanceRepository instanceRepo,
         ISyncHistoryRepository historyRepo,
         IEmailReportService emailService,
-        ILogger<SyncOrchestrator> logger)
+        ILoggerFactory loggerFactory)
     {
         _groupRepo = groupRepo;
         _instanceRepo = instanceRepo;
         _historyRepo = historyRepo;
         _emailService = emailService;
-        _logger = logger;
+        _loggerFactory = loggerFactory;
+        _logger = loggerFactory.CreateLogger<SyncOrchestrator>();
     }
 
     public async Task<SyncResult> RunAsync(int groupId, string triggerType = "Scheduled")
@@ -42,19 +48,6 @@ public class SyncOrchestrator
 
         overallResult.GroupName = group.GroupName;
 
-        // === PRE-SYNC GUARD: Check Primary role ===
-        var primaryInstance = await _instanceRepo.GetByIdAsync(group.PrimaryInstanceId);
-        if (primaryInstance == null || primaryInstance.Role != "Primary")
-        {
-            overallResult.Skipped = true;
-            overallResult.SkipReason = $"Source instance '{primaryInstance?.InstanceName}' Role is '{primaryInstance?.Role}'. Sync skipped — possible failover. Update Role in management console.";
-            _logger.LogWarning("Sync skipped for group {Group}: source instance role is {Role}", group.GroupName, primaryInstance?.Role);
-            return overallResult;
-        }
-
-        var config = group.Configuration ?? new SyncConfiguration { GroupId = groupId };
-        var members = await _groupRepo.GetMembersAsync(groupId);
-
         // Insert SyncHistory record
         var history = new SyncHistory
         {
@@ -67,8 +60,27 @@ public class SyncOrchestrator
         var historyId = await _historyRepo.InsertHistoryAsync(history);
         history.HistoryId = historyId;
 
+        // === PRE-SYNC GUARD: the source must be Primary both in SqlSync and on the live server ===
+        var primaryInstance = await _instanceRepo.GetByIdAsync(group.PrimaryInstanceId);
+        if (primaryInstance == null || primaryInstance.Role != "Primary")
+            return await SkipAsync(overallResult, history,
+                $"Source instance '{primaryInstance?.InstanceName}' Role is '{primaryInstance?.Role}'. Sync skipped — possible failover. Update Role in management console.");
+
+        var source = await _probe(primaryInstance.ConnectionString, "Primary");
+        if (source.Error == null && source.Role != null && !source.Role.Equals("PRIMARY", StringComparison.OrdinalIgnoreCase))
+            return await SkipAsync(overallResult, history,
+                $"Source instance '{primaryInstance.InstanceName}' is set as Primary, but its live AG role is {source.Role}. Sync skipped — possible failover. Update the instance roles and the group's primary instance.");
+
+        var config = group.Configuration ?? new SyncConfiguration { GroupId = groupId };
+        var members = await _groupRepo.GetMembersAsync(groupId);
+
         try
         {
+            if (source.Error != null)
+                throw new InvalidOperationException($"Cannot check the live role of source instance '{primaryInstance.InstanceName}', so nothing was synced. {source.Error}");
+
+            var moduleErrors = new List<string>();
+
             // Build modules in execution order
             var modules = BuildModules(config);
 
@@ -79,26 +91,45 @@ public class SyncOrchestrator
 
                 _logger.LogInformation("Syncing group {Group} → {Secondary}", group.GroupName, secondary.InstanceName);
 
+                // The source must never be its own target: job sync would disable its live jobs. This catches
+                // a server registered twice, and an AG listener that points at the current primary.
+                var target = await _probe(secondary.ConnectionString, "Secondary");
+                var targetProblem = target.Error != null
+                    ? $"Cannot connect to '{secondary.InstanceName}', so it was not synced. {target.Error}"
+                    : string.Equals(target.ServerName, source.ServerName, StringComparison.OrdinalIgnoreCase)
+                        ? $"'{secondary.InstanceName}' is the same server as the source ({source.ServerName}), so it was not synced."
+                        : null;
+                if (targetProblem != null)
+                {
+                    _logger.LogError("Group {Group}: {Problem}", group.GroupName, targetProblem);
+                    var failed = new SyncModuleResult { ModuleName = "Connection", Success = false, ObjectsFailed = 1, ErrorMessage = targetProblem };
+                    overallResult.ModuleResults.Add(failed);
+                    moduleErrors.Add(targetProblem);
+                    await LogDetailAsync(historyId, secondary.InstanceId, failed.ModuleName, new SyncItem("Failed", secondary.InstanceName, targetProblem));
+                    continue;
+                }
+
                 foreach (var module in modules)
                 {
                     var moduleResult = await module.ExecuteAsync(primaryInstance, secondary, config);
                     overallResult.ModuleResults.Add(moduleResult);
 
                     // Log each item to SyncHistoryDetail
-                    foreach (var msg in moduleResult.Messages)
+                    foreach (var item in moduleResult.Items)
+                        await LogDetailAsync(historyId, secondary.InstanceId, moduleResult.ModuleName, item);
+
+                    // The module stopped before finishing its objects.
+                    if (!moduleResult.Success)
                     {
-                        await _historyRepo.InsertDetailAsync(new SyncHistoryDetail
-                        {
-                            HistoryId = historyId,
-                            TargetInstanceId = secondary.InstanceId,
-                            ObjectType = moduleResult.ModuleName,
-                            ObjectName = msg,
-                            Action = moduleResult.Success ? "Synced" : "Failed",
-                            Message = msg
-                        });
+                        moduleErrors.Add($"{secondary.InstanceName} / {moduleResult.ModuleName}: {moduleResult.ErrorMessage}");
+                        await LogDetailAsync(historyId, secondary.InstanceId, moduleResult.ModuleName,
+                            new SyncItem("Failed", moduleResult.ModuleName, $"{moduleResult.ModuleName} sync stopped: {moduleResult.ErrorMessage}"));
                     }
                 }
             }
+
+            if (moduleErrors.Count > 0)
+                overallResult.ErrorMessage = history.ErrorMessage = string.Join(Environment.NewLine, moduleErrors);
 
             // Success = true as long as the orchestrator didn't throw.
             // Individual module failures are captured in ModuleResults and shown as PartialSuccess.
@@ -129,15 +160,41 @@ public class SyncOrchestrator
         return overallResult;
     }
 
+    private async Task<SyncResult> SkipAsync(SyncResult result, SyncHistory history, string reason)
+    {
+        result.Skipped = true;
+        result.SkipReason = reason;
+        result.CompletedAt = DateTime.Now;
+        history.Status = result.StatusText;
+        history.CompletedAt = result.CompletedAt;
+        history.ErrorMessage = reason;
+        await _historyRepo.UpdateHistoryAsync(history);
+        _logger.LogWarning("Sync skipped for group {Group}: {Reason}", result.GroupName, reason);
+        return result;
+    }
+
+    private const int MaxObjectNameLength = 255; // SyncHistoryDetail.ObjectName
+
+    private Task LogDetailAsync(int historyId, int targetInstanceId, string objectType, SyncItem item) =>
+        _historyRepo.InsertDetailAsync(new SyncHistoryDetail
+        {
+            HistoryId = historyId,
+            TargetInstanceId = targetInstanceId,
+            ObjectType = objectType,
+            ObjectName = item.ObjectName.Length <= MaxObjectNameLength ? item.ObjectName : item.ObjectName[..MaxObjectNameLength],
+            Action = item.Action,
+            Message = item.Message
+        });
+
     private List<ISyncModule> BuildModules(SyncConfiguration config)
     {
         var modules = new List<ISyncModule>();
-        if (config.SyncLogins) modules.Add(new LoginSyncModule(Microsoft.Extensions.Logging.Abstractions.NullLogger<LoginSyncModule>.Instance));
-        if (config.SyncServerRoles) modules.Add(new ServerRoleSyncModule(Microsoft.Extensions.Logging.Abstractions.NullLogger<ServerRoleSyncModule>.Instance));
-        if (config.SyncOperators) modules.Add(new OperatorSyncModule(Microsoft.Extensions.Logging.Abstractions.NullLogger<OperatorSyncModule>.Instance));
-        if (config.SyncAlerts) modules.Add(new AlertSyncModule(Microsoft.Extensions.Logging.Abstractions.NullLogger<AlertSyncModule>.Instance));
-        if (config.SyncJobs) modules.Add(new JobSyncModule(Microsoft.Extensions.Logging.Abstractions.NullLogger<JobSyncModule>.Instance));
-        if (config.SyncLinkedServers) modules.Add(new LinkedServerSyncModule(Microsoft.Extensions.Logging.Abstractions.NullLogger<LinkedServerSyncModule>.Instance));
+        if (config.SyncLogins) modules.Add(new LoginSyncModule(_loggerFactory.CreateLogger<LoginSyncModule>()));
+        if (config.SyncServerRoles) modules.Add(new ServerRoleSyncModule(_loggerFactory.CreateLogger<ServerRoleSyncModule>()));
+        if (config.SyncOperators) modules.Add(new OperatorSyncModule(_loggerFactory.CreateLogger<OperatorSyncModule>()));
+        if (config.SyncAlerts) modules.Add(new AlertSyncModule(_loggerFactory.CreateLogger<AlertSyncModule>()));
+        if (config.SyncJobs) modules.Add(new JobSyncModule(_loggerFactory.CreateLogger<JobSyncModule>()));
+        if (config.SyncLinkedServers) modules.Add(new LinkedServerSyncModule(_loggerFactory.CreateLogger<LinkedServerSyncModule>()));
         return modules;
     }
 }

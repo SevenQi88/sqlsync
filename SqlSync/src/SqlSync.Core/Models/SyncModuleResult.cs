@@ -10,7 +10,7 @@ public class SyncModuleResult
     // Objects that already matched the primary and were left untouched on the secondary.
     public int ObjectsUnchanged { get; set; }
     public int ObjectsFailed { get; set; }
-    public List<string> Messages { get; set; } = new();
+    public List<SyncItem> Items { get; set; } = new();
     public string? ErrorMessage { get; set; }
 
     public static SyncModuleResult Skipped(string moduleName, string reason) => new()
@@ -18,6 +18,12 @@ public class SyncModuleResult
         ModuleName = moduleName,
         Success = true,
         ObjectsSkipped = 0,
-        Messages = new List<string> { $"Skipped: {reason}" }
+        Items = new List<SyncItem> { new("Skipped", moduleName, $"Skipped: {reason}") }
     };
+
+    // Action is Created, Updated, Skipped or Failed.
+    public void Log(string action, string objectName, string message) => Items.Add(new SyncItem(action, objectName, message));
 }
+
+// One line of sync history.
+public record SyncItem(string Action, string ObjectName, string Message);

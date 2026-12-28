@@ -1,5 +1,4 @@
 using Dapper;
-using Microsoft.Data.SqlClient;
 using SqlSync.Core.DTOs;
 using SqlSync.Core.Interfaces;
 using SqlSync.Core.Models;
@@ -25,32 +24,20 @@ public class WebAgRoleCheckService : IAgRoleCheckService
         _factory = factory; _logger = logger; _config = config;
     }
 
-    public async Task<string?> GetActualAgRoleAsync(int instanceId)
-    {
-        var instance = await _instanceRepo.GetByIdAsync(instanceId);
-        if (instance == null) return null;
-        try
-        {
-            using var conn = new SqlConnection(instance.ConnectionString);
-            return await conn.QueryFirstOrDefaultAsync<string>(
-                "SELECT rs.role_desc FROM sys.dm_hadr_availability_replica_states rs JOIN sys.availability_replicas ar ON rs.replica_id = ar.replica_id WHERE rs.is_local = 1");
-        }
-        catch { return null; }
-    }
-
     public async Task<List<AgRoleStatus>> CheckAllInstanceRolesAsync()
     {
         var instances = await _instanceRepo.GetActiveAsync();
         var statuses = new List<AgRoleStatus>();
         foreach (var instance in instances)
         {
-            var actual = await GetActualAgRoleAsync(instance.InstanceId);
+            var probe = await AgRoleProbe.QueryAsync(instance.ConnectionString, instance.Role);
             statuses.Add(new AgRoleStatus
             {
                 InstanceId = instance.InstanceId,
                 InstanceName = instance.InstanceName,
                 ConfiguredRole = instance.Role,
-                ActualAgRole = actual
+                ActualAgRole = probe.Role,
+                    CheckError = probe.Error
             });
         }
         return statuses;

@@ -1,6 +1,7 @@
 using Dapper;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
+using SqlSync.Core.Helpers;
 using SqlSync.Core.Interfaces;
 using SqlSync.Core.Models;
 
@@ -21,6 +22,8 @@ public class ServerRoleSyncModule : ISyncModule
             using var primConn = new SqlConnection(primary.ConnectionString);
             using var secConn = new SqlConnection(secondary.ConnectionString);
 
+            var excludes = ExcludeList.Parse(config.ExcludeLoginList);
+
             // ─── Step 1: Create user-defined server roles that exist on primary but not on secondary ───
             var primaryUserRoles = (await primConn.QueryAsync<string>(@"
                 SELECT name FROM sys.server_principals
@@ -35,15 +38,15 @@ public class ServerRoleSyncModule : ISyncModule
                 if (secondaryRoles.Contains(roleName)) continue;
                 try
                 {
-                    await secConn.ExecuteAsync($"CREATE SERVER ROLE [{roleName}]");
+                    await secConn.ExecuteAsync($"CREATE SERVER ROLE {SqlName.Quote(roleName)}");
                     secondaryRoles.Add(roleName);
                     result.ObjectsCreated++;
-                    result.Messages.Add($"Created server role [{roleName}]");
+                    result.Log("Created", roleName, $"Created server role [{roleName}]");
                 }
                 catch (Exception ex)
                 {
                     result.ObjectsFailed++;
-                    result.Messages.Add($"Failed to create server role [{roleName}]: {ex.Message}");
+                    result.Log("Failed", roleName, $"Failed to create server role [{roleName}]: {ex.Message}");
                     _logger.LogError(ex, "Failed to create server role {Role}", roleName);
                 }
             }
@@ -64,6 +67,7 @@ public class ServerRoleSyncModule : ISyncModule
             foreach (var (roleName, memberName) in primaryMembers)
             {
                 var key = $"{roleName}|{memberName}";
+                if (excludes.Contains(memberName)) { result.ObjectsSkipped++; continue; }
                 if (secondaryMembers.Contains(key)) continue;
 
                 try
@@ -75,7 +79,7 @@ public class ServerRoleSyncModule : ISyncModule
                     if (loginExists == 0)
                     {
                         result.ObjectsSkipped++;
-                        result.Messages.Add($"Skipped [{memberName}] → [{roleName}]: login missing on secondary");
+                        result.Log("Skipped", $"{memberName} → {roleName}", $"Skipped [{memberName}] → [{roleName}]: login missing on secondary");
                         continue;
                     }
 
@@ -83,18 +87,18 @@ public class ServerRoleSyncModule : ISyncModule
                     if (!secondaryRoles.Contains(roleName))
                     {
                         result.ObjectsSkipped++;
-                        result.Messages.Add($"Skipped [{memberName}] → [{roleName}]: role missing on secondary");
+                        result.Log("Skipped", $"{memberName} → {roleName}", $"Skipped [{memberName}] → [{roleName}]: role missing on secondary");
                         continue;
                     }
 
-                    await secConn.ExecuteAsync($"ALTER SERVER ROLE [{roleName}] ADD MEMBER [{memberName}]");
+                    await secConn.ExecuteAsync($"ALTER SERVER ROLE {SqlName.Quote(roleName)} ADD MEMBER {SqlName.Quote(memberName)}");
                     result.ObjectsCreated++;
-                    result.Messages.Add($"Added [{memberName}] to role [{roleName}]");
+                    result.Log("Created", $"{memberName} → {roleName}", $"Added [{memberName}] to role [{roleName}]");
                 }
                 catch (Exception ex)
                 {
                     result.ObjectsFailed++;
-                    result.Messages.Add($"Failed role [{roleName}/{memberName}]: {ex.Message}");
+                    result.Log("Failed", $"{memberName} → {roleName}", $"Failed role [{roleName}/{memberName}]: {ex.Message}");
                     _logger.LogError(ex, "Failed to sync role {Role}/{Member}", roleName, memberName);
                 }
             }

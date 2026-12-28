@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using SqlSync.Core.Interfaces;
 using SqlSync.Data;
 using SqlSync.SyncEngine;
+using SqlSync.SyncEngine.Models;
 
 namespace SqlSync.Web.Controllers;
 
@@ -43,9 +44,7 @@ public class SyncController : Controller
         // AJAX request — return JSON
         if (Request.Headers["X-Requested-With"] == "XMLHttpRequest")
         {
-            var message = !string.IsNullOrEmpty(result.SkipReason)
-                ? $"Sync skipped: {result.SkipReason}"
-                : $"Sync completed — Status: {result.StatusText}, Created: {result.TotalCreated}, Updated: {result.TotalUpdated}, Unchanged: {result.TotalUnchanged}, Failed: {result.TotalFailed}";
+            var message = Describe(result);
 
             return Json(new
             {
@@ -72,10 +71,16 @@ public class SyncController : Controller
         }
 
         // Regular form POST — redirect as before
-        TempData["SyncResult"] = !string.IsNullOrEmpty(result.SkipReason)
-            ? $"Sync skipped: {result.SkipReason}"
-            : $"Sync completed — Status: {result.StatusText}, Created: {result.TotalCreated}, Updated: {result.TotalUpdated}, Unchanged: {result.TotalUnchanged}, Failed: {result.TotalFailed}";
+        TempData["SyncResult"] = Describe(result);
         return RedirectToAction("Index", "History");
+    }
+
+    private static string Describe(SyncResult result)
+    {
+        if (result.Skipped) return $"Sync skipped: {result.SkipReason}";
+        if (!result.Success) return $"Sync failed: {result.ErrorMessage}";
+        return $"Sync completed — Status: {result.StatusText}, Created: {result.TotalCreated}, Updated: {result.TotalUpdated}, Unchanged: {result.TotalUnchanged}, Failed: {result.TotalFailed}"
+            + (string.IsNullOrEmpty(result.ErrorMessage) ? "" : $". {result.ErrorMessage}");
     }
 
     public async Task<IActionResult> Validate(int groupId)

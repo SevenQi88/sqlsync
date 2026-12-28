@@ -1,5 +1,4 @@
 using Dapper;
-using Microsoft.Data.SqlClient;
 using SqlSync.Core.DTOs;
 using SqlSync.Core.Interfaces;
 using SqlSync.Core.Models;
@@ -33,28 +32,6 @@ public class AgRoleCheckService : IAgRoleCheckService
         _config = config;
     }
 
-    public async Task<string?> GetActualAgRoleAsync(int instanceId)
-    {
-        var instance = await _instanceRepo.GetByIdAsync(instanceId);
-        if (instance == null) return null;
-
-        try
-        {
-            using var conn = new SqlConnection(instance.ConnectionString);
-            var role = await conn.QueryFirstOrDefaultAsync<string>(@"
-                SELECT rs.role_desc
-                FROM sys.dm_hadr_availability_replica_states rs
-                JOIN sys.availability_replicas ar ON rs.replica_id = ar.replica_id
-                WHERE rs.is_local = 1");
-            return role; // null = no AG (standalone)
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Cannot query AG role for instance {Instance}", instance.InstanceName);
-            return null;
-        }
-    }
-
     public async Task<List<AgRoleStatus>> CheckAllInstanceRolesAsync()
     {
         var instances = await _instanceRepo.GetActiveAsync();
@@ -62,15 +39,23 @@ public class AgRoleCheckService : IAgRoleCheckService
 
         foreach (var instance in instances)
         {
-            var actualRole = await GetActualAgRoleAsync(instance.InstanceId);
+            var probe = await AgRoleProbe.QueryAsync(instance.ConnectionString, instance.Role);
             var status = new AgRoleStatus
             {
                 InstanceId = instance.InstanceId,
                 InstanceName = instance.InstanceName,
                 ConfiguredRole = instance.Role,
-                ActualAgRole = actualRole
+                ActualAgRole = probe.Role,
+                CheckError = probe.Error
             };
             statuses.Add(status);
+
+            if (probe.Error != null)
+            {
+                // Unknown is not the same as resolved: leave any open mismatch as it is.
+                _logger.LogWarning("Cannot check the AG role of {Instance}: {Error}", instance.InstanceName, probe.Error);
+                continue;
+            }
 
             // Update mismatch log
             var activeMismatch = await _mismatchRepo.GetActiveForInstanceAsync(instance.InstanceId);
@@ -82,10 +67,10 @@ public class AgRoleCheckService : IAgRoleCheckService
                     {
                         InstanceId = instance.InstanceId,
                         ConfiguredRole = instance.Role,
-                        ActualAgRole = actualRole!
+                        ActualAgRole = probe.Role!
                     });
                     _logger.LogWarning("Role mismatch detected: {Instance} configured={Config} actual={Actual}",
-                        instance.InstanceName, instance.Role, actualRole);
+                        instance.InstanceName, instance.Role, probe.Role);
                 }
             }
             else if (activeMismatch != null)

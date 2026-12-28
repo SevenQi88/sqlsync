@@ -42,6 +42,7 @@ public class GroupsController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> Create(SyncGroup model, int[] SecondaryInstanceIds)
     {
+        await ValidateInstancesAsync(model.PrimaryInstanceId, SecondaryInstanceIds);
         if (!ModelState.IsValid) { await LoadInstanceLists(); return View(model); }
         model.CreatedByUserId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
         var groupId = await _service.CreateAsync(model);
@@ -95,7 +96,14 @@ public class GroupsController : Controller
                 return Forbid();
         }
 
-        if (!ModelState.IsValid) { await LoadInstanceLists(); return View(model); }
+        await ValidateInstancesAsync(model.PrimaryInstanceId, SecondaryInstanceIds);
+        if (!ModelState.IsValid)
+        {
+            await LoadInstanceLists();
+            ViewBag.SelectedSecondaries = SecondaryInstanceIds.ToList();
+            ViewBag.Config = Config;
+            return View(model);
+        }
         await _service.UpdateAsync(model);
 
         Config.GroupId = model.GroupId;
@@ -148,6 +156,19 @@ public class GroupsController : Controller
         await _service.HardDeleteAsync(id);
         TempData["Success"] = "Sync group permanently deleted.";
         return RedirectToAction(nameof(Index));
+    }
+
+    // The form only offers instances the user may use, but the posted ids can be anything.
+    private async Task ValidateInstancesAsync(int primaryId, int[] secondaryIds)
+    {
+        if (secondaryIds.Contains(primaryId))
+            ModelState.AddModelError("", "The primary instance cannot also be a secondary.");
+
+        if (User.IsInRole("SysAdmin")) return;
+
+        var accessibleIds = await GetAccessibleInstanceIdsAsync();
+        if (!accessibleIds.Contains(primaryId) || secondaryIds.Any(id => !accessibleIds.Contains(id)))
+            ModelState.AddModelError("", "You do not have access to one or more of the selected instances.");
     }
 
     private async Task LoadInstanceLists()

@@ -49,7 +49,7 @@ public class AlertSyncModule : ISyncModule
 
                         var added = await AddMissingNotificationsAsync(secConn, alert, new List<string>(), secondaryOperators);
                         result.ObjectsCreated++;
-                        result.Messages.Add($"Created alert: {alert.Name}" + (added.Count > 0 ? $" (notifies {string.Join(", ", added)})" : ""));
+                        result.Log("Created", alert.Name, $"Created alert: {alert.Name}" + (added.Count > 0 ? $" (notifies {string.Join(", ", added)})" : ""));
                         continue;
                     }
 
@@ -87,13 +87,13 @@ public class AlertSyncModule : ISyncModule
                     else
                     {
                         result.ObjectsUpdated++;
-                        result.Messages.Add($"Updated alert: {alert.Name} ({string.Join("; ", changes)})");
+                        result.Log("Updated", alert.Name, $"Updated alert: {alert.Name} ({string.Join("; ", changes)})");
                     }
                 }
                 catch (Exception ex)
                 {
                     result.ObjectsFailed++;
-                    result.Messages.Add($"Failed alert [{alert.Name}]: {ex.Message}");
+                    result.Log("Failed", alert.Name, $"Failed alert [{alert.Name}]: {ex.Message}");
                     _logger.LogError(ex, "Failed to sync alert {Alert}", alert.Name);
                 }
             }

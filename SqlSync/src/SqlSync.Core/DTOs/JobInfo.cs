@@ -8,7 +8,15 @@ public class JobInfo
     public bool Enabled { get; set; }
     public string OwnerLoginName { get; set; } = string.Empty;
     public string CategoryName { get; set; } = "Uncategorized";
+    public int StartStepId { get; set; } = 1;
+    public int DeleteLevel { get; set; }
+    public int NotifyLevelEventlog { get; set; }
     public int NotifyLevelEmail { get; set; }
+    public int NotifyLevelNetsend { get; set; }
+    public int NotifyLevelPage { get; set; }
+    public string? EmailOperator { get; set; }
+    public string? NetsendOperator { get; set; }
+    public string? PageOperator { get; set; }
     public List<JobStepInfo> Steps { get; set; } = new();
     public List<JobScheduleInfo> Schedules { get; set; } = new();
 }
@@ -20,6 +28,9 @@ public class JobStepInfo
     public string SubSystem { get; set; } = "TSQL";
     public string Command { get; set; } = string.Empty;
     public string? DatabaseName { get; set; }
+    public string? DatabaseUserName { get; set; }
+    public string? ProxyName { get; set; }
+    public int CmdExecSuccessCode { get; set; }
     public int OnSuccessAction { get; set; }
     public int OnFailAction { get; set; }
     public int OnSuccessStepId { get; set; }   // target step when OnSuccessAction = 4 (go to step)

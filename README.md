@@ -7,6 +7,8 @@ SqlSync keeps SQL Server instance-level objects the same across the nodes of an 
 - SQL Agent jobs, operators and alerts
 - Linked servers
 
+SQL Agent jobs are always kept disabled on secondaries, so a job never runs on two servers at once. After a failover, you enable the jobs you need on the new primary. See [Always On Failover Handling](SqlSync-User-Manual.md#7-always-on-failover-handling) before you change the sync direction.
+
 It also detects when an instance's configured role no longer matches its actual role in the Availability Group, and emails the people you choose.
 
 ## Components

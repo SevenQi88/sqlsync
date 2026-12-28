@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SqlSync.Core.Helpers;
 using SqlSync.Core.Interfaces;
 using SqlSync.Core.Models;
 using SqlSync.Core.Services;
@@ -62,7 +63,7 @@ public class InstancesController : Controller
     public async Task<IActionResult> Create(SqlInstance model, string? newPassword)
     {
         if (!ModelState.IsValid) return View(model);
-        model.ConnectionString = InjectPassword(model.ConnectionString, newPassword ?? string.Empty);
+        if (!TrySetPassword(model, newPassword)) return View(model);
         model.UpdatedAt = model.CreatedAt = DateTime.Now;
         model.CreatedByUserId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
         await _service.CreateAsync(model);
@@ -77,7 +78,7 @@ public class InstancesController : Controller
 
         var instance = await _service.GetByIdAsync(id);
         if (instance == null) return NotFound();
-        instance.ConnectionString = StripPassword(instance.ConnectionString);
+        instance.ConnectionString = SplitPassword(instance.ConnectionString).ConnectionString;
         ViewBag.InSyncGroup = await _syncGroupRepo.IsInstanceInSyncGroupAsync(id);
         return View(instance);
     }
@@ -88,17 +89,26 @@ public class InstancesController : Controller
         if (!User.IsInRole("SysAdmin") && !await CanAccessInstanceAsync(model.InstanceId))
             return Forbid();
 
+        var inSyncGroup = await _syncGroupRepo.IsInstanceInSyncGroupAsync(model.InstanceId);
+        ViewBag.InSyncGroup = inSyncGroup;
         if (!ModelState.IsValid) return View(model);
-        if (!model.IsActive && await _syncGroupRepo.IsInstanceInSyncGroupAsync(model.InstanceId))
+        if (!model.IsActive && inSyncGroup)
         {
             ModelState.AddModelError("IsActive", "Cannot deactivate an instance that belongs to a Sync Group. Remove it from all Sync Groups first.");
-            ViewBag.InSyncGroup = true;
             return View(model);
         }
         var original = await _service.GetByIdAsync(model.InstanceId);
-        var existingPassword = ExtractPassword(original!.ConnectionString);
+        if (original == null) return NotFound();
+        var existingPassword = SplitPassword(original.ConnectionString).Password;
         var passwordToUse = !string.IsNullOrWhiteSpace(newPassword) ? newPassword : existingPassword;
-        model.ConnectionString = InjectPassword(model.ConnectionString, passwordToUse);
+        if (!TrySetPassword(model, passwordToUse))
+        {
+            // Never send a password back to the browser.
+            model.ConnectionString = SplitPassword(model.ConnectionString).ConnectionString;
+            ModelState.Remove("ConnectionString");
+            ModelState.AddModelError("ConnectionString", "The connection string is not valid.");
+            return View(model);
+        }
         model.UpdatedAt = DateTime.Now;
         await _service.UpdateAsync(model);
         TempData["Success"] = "Instance updated successfully.";
@@ -147,30 +157,42 @@ public class InstancesController : Controller
     [HttpPost]
     public async Task<IActionResult> TestConnection([FromBody] TestConnectionRequest request)
     {
-        var cs = InjectPassword(request.ConnectionString, request.Password ?? string.Empty);
+        string cs;
+        try { cs = ConnectionStringPassword.Inject(request.ConnectionString, request.Password); }
+        catch (ArgumentException ex) { return Json(new { success = false, message = ex.Message }); }
+
         var (ok, error) = await _service.TestConnectionAsync(cs);
         return Json(new { success = ok, message = ok ? "Connection successful!" : error });
     }
 
-    private static string StripPassword(string connectionString)
+    // Sets the password on the posted connection string; a malformed string becomes a form error.
+    private bool TrySetPassword(SqlInstance model, string? password)
     {
-        return System.Text.RegularExpressions.Regex.Replace(
-            connectionString, @";?\s*(Password|pwd)\s*=[^;]*", "",
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim(';');
+        try
+        {
+            model.ConnectionString = ConnectionStringPassword.Inject(model.ConnectionString, password);
+            return true;
+        }
+        catch (ArgumentException ex)
+        {
+            ModelState.AddModelError("ConnectionString", $"The connection string is not valid: {ex.Message}");
+            return false;
+        }
     }
 
-    private static string InjectPassword(string connectionString, string password)
+    // A stored string that can't be parsed was saved before passwords were quoted. Everything from the
+    // password on is unusable, so it is dropped and has to be entered again.
+    private static (string ConnectionString, string Password) SplitPassword(string connectionString)
     {
-        var cs = StripPassword(connectionString).TrimEnd(';');
-        return string.IsNullOrWhiteSpace(password) ? cs : cs + ";Password=" + password;
-    }
-
-    private static string ExtractPassword(string connectionString)
-    {
-        var match = System.Text.RegularExpressions.Regex.Match(
-            connectionString, @"(?:Password|pwd)\s*=([^;]*)",
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        return match.Success ? match.Groups[1].Value.Trim() : string.Empty;
+        try
+        {
+            return (ConnectionStringPassword.Strip(connectionString), ConnectionStringPassword.Extract(connectionString));
+        }
+        catch (ArgumentException)
+        {
+            return (System.Text.RegularExpressions.Regex.Replace(connectionString, @";?\s*(Password|pwd)\s*=.*", "",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline), string.Empty);
+        }
     }
 
     [HttpPost, ValidateAntiForgeryToken]
@@ -180,12 +202,14 @@ public class InstancesController : Controller
             return Forbid();
 
         var status = (await _roleCheck.CheckAllInstanceRolesAsync()).FirstOrDefault(r => r.InstanceId == id);
-        if (status?.ActualAgRole == null)
+        // RESOLVING and similar states are temporary, so they must not be saved as a role.
+        if (status?.ActualAgRole is not { } role
+            || !(role.Equals("PRIMARY", StringComparison.OrdinalIgnoreCase) || role.Equals("SECONDARY", StringComparison.OrdinalIgnoreCase)))
         {
             TempData["Error"] = "Cannot determine actual AG role for this instance.";
             return RedirectToAction(nameof(Index));
         }
-        var newRole = status.ActualAgRole.Equals("PRIMARY", StringComparison.OrdinalIgnoreCase) ? "Primary" : "Secondary";
+        var newRole = role.Equals("PRIMARY", StringComparison.OrdinalIgnoreCase) ? "Primary" : "Secondary";
         await _service.UpdateRoleAsync(id, newRole);
         await _roleCheck.MarkResolvedAsync(id);
         TempData["Success"] = $"Role updated to '{newRole}' and mismatch marked as resolved.";

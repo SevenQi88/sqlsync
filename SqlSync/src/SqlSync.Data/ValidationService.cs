@@ -1,3 +1,4 @@
+using SqlSync.Core.Helpers;
 using SqlSync.Core.Interfaces;
 using SqlSync.Core.Models;
 using Microsoft.Data.SqlClient;
@@ -34,15 +35,18 @@ public class ValidationService
         var primary = await _instanceRepo.GetByIdAsync(group.PrimaryInstanceId);
         if (primary == null || primary.Role != "Primary") return results;
 
+        var excludedLogins = ExcludeList.Parse(group.Configuration?.ExcludeLoginList);
+        var excludedJobs = ExcludeList.ParseJobs(group.Configuration?.ExcludeJobList);
+
         var members = await _groupRepo.GetMembersAsync(groupId);
         foreach (var member in members)
         {
             var secondary = await _instanceRepo.GetByIdAsync(member.SecondaryInstanceId);
             if (secondary == null) continue;
 
-            results.AddRange(await ValidateLoginsAsync(primary, secondary));
-            results.AddRange(await ValidateRolesAsync(primary, secondary));
-            results.AddRange(await ValidateJobsAsync(primary, secondary));
+            results.AddRange(await ValidateLoginsAsync(primary, secondary, excludedLogins));
+            results.AddRange(await ValidateRolesAsync(primary, secondary, excludedLogins));
+            results.AddRange(await ValidateJobsAsync(primary, secondary, excludedJobs));
             results.AddRange(await ValidateOperatorsAsync(primary, secondary));
             results.AddRange(await ValidateLinkedServersAsync(primary, secondary));
         }
@@ -56,9 +60,11 @@ public class ValidationService
         public string LoginType { get; set; } = string.Empty;  // S=SQL, U=Windows, G=WindowsGroup
         public bool IsDisabled { get; set; }
         public byte[]? PasswordHash { get; set; }
+        public byte[]? Sid { get; set; }
+        public string? DefaultDatabase { get; set; }
     }
 
-    private async Task<List<ValidationResult>> ValidateLoginsAsync(SqlInstance primary, SqlInstance secondary)
+    private async Task<List<ValidationResult>> ValidateLoginsAsync(SqlInstance primary, SqlInstance secondary, HashSet<string> excludes)
     {
         var results = new List<ValidationResult>();
         try
@@ -72,6 +78,8 @@ public class ValidationService
                     sp.name          AS Name,
                     sp.type          AS LoginType,
                     sp.is_disabled   AS IsDisabled,
+                    sp.sid           AS Sid,
+                    sp.default_database_name AS DefaultDatabase,
                     sl.password_hash AS PasswordHash
                 FROM sys.server_principals sp
                 LEFT JOIN sys.sql_logins sl ON sp.principal_id = sl.principal_id
@@ -87,6 +95,7 @@ public class ValidationService
 
             foreach (var (name, prim) in primaryLogins)
             {
+                if (excludes.Contains(name)) continue;
                 if (!secondaryLogins.TryGetValue(name, out var sec))
                 {
                     results.Add(new ValidationResult
@@ -109,7 +118,13 @@ public class ValidationService
                     var secHash  = sec.PasswordHash  ?? Array.Empty<byte>();
                     if (!primHash.SequenceEqual(secHash))
                         diffs.Add("Password differs");
+
+                    if (!(prim.Sid ?? Array.Empty<byte>()).SequenceEqual(sec.Sid ?? Array.Empty<byte>()))
+                        diffs.Add("SID differs");
                 }
+
+                if (!string.Equals(prim.DefaultDatabase, sec.DefaultDatabase, StringComparison.OrdinalIgnoreCase))
+                    diffs.Add($"Default database: {prim.DefaultDatabase} vs {sec.DefaultDatabase}");
 
                 // Enabled/disabled state check
                 if (prim.IsDisabled != sec.IsDisabled)
@@ -143,7 +158,7 @@ public class ValidationService
         return results;
     }
 
-    private async Task<List<ValidationResult>> ValidateRolesAsync(SqlInstance primary, SqlInstance secondary)
+    private async Task<List<ValidationResult>> ValidateRolesAsync(SqlInstance primary, SqlInstance secondary, HashSet<string> excludes)
     {
         var results = new List<ValidationResult>();
         try
@@ -176,6 +191,7 @@ public class ValidationService
 
             foreach (var (roleName, memberName) in primaryRoles)
             {
+                if (excludes.Contains(memberName)) continue;
                 var key = $"{roleName}|{memberName}";
                 string status, detail;
 
@@ -214,7 +230,7 @@ public class ValidationService
         return results;
     }
 
-    private async Task<List<ValidationResult>> ValidateJobsAsync(SqlInstance primary, SqlInstance secondary)
+    private async Task<List<ValidationResult>> ValidateJobsAsync(SqlInstance primary, SqlInstance secondary, HashSet<string> excludes)
     {
         var results = new List<ValidationResult>();
         try
@@ -229,8 +245,9 @@ public class ValidationService
             var secondaryJobs = (await secConn.QueryAsync<(string Name, bool Enabled)>(sql))
                                   .ToDictionary(r => r.Name, r => r.Enabled, StringComparer.OrdinalIgnoreCase);
 
-            foreach (var (name, enabled) in primaryJobs)
+            foreach (var (name, _) in primaryJobs)
             {
+                if (excludes.Contains(name)) continue;
                 if (!secondaryJobs.TryGetValue(name, out var secEnabled))
                 {
                     results.Add(new ValidationResult
@@ -239,13 +256,13 @@ public class ValidationService
                         Status = "Missing", TargetInstance = secondary.InstanceName
                     });
                 }
-                else if (enabled != secEnabled)
+                else if (secEnabled)
                 {
                     results.Add(new ValidationResult
                     {
                         ObjectType = "Job", ObjectName = name,
                         Status = "Differs",
-                        Detail = $"Primary: {(enabled ? "Enabled" : "Disabled")}  |  Secondary: {(secEnabled ? "Enabled" : "Disabled")}",
+                        Detail = "Enabled on the secondary; jobs should be disabled there",
                         TargetInstance = secondary.InstanceName
                     });
                 }

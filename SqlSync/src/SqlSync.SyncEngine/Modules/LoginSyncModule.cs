@@ -2,6 +2,7 @@ using Dapper;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using SqlSync.Core.DTOs;
+using SqlSync.Core.Helpers;
 using SqlSync.Core.Interfaces;
 using SqlSync.Core.Models;
 
@@ -25,7 +26,7 @@ public class LoginSyncModule : ISyncModule
             var primaryLogins = await GetLoginsAsync(primConn);
             var secondaryLogins = (await GetLoginsAsync(secConn)).ToDictionary(l => l.LoginName, StringComparer.OrdinalIgnoreCase);
 
-            var excludes = GetExcludeList(config.ExcludeLoginList);
+            var excludes = ExcludeList.Parse(config.ExcludeLoginList);
 
             foreach (var login in primaryLogins)
             {
@@ -37,12 +38,19 @@ public class LoginSyncModule : ISyncModule
                     {
                         await CreateLoginAsync(secConn, login);
                         result.ObjectsCreated++;
-                        result.Messages.Add($"Created login: {login.LoginName}");
+                        result.Log("Created", login.LoginName, $"Created login: {login.LoginName}");
                     }
                     else
                     {
                         var secLogin = secondaryLogins[login.LoginName];
                         bool updated = false;
+
+                        // A SID can only be changed by dropping the login, which would also remove its
+                        // permissions on the secondary, so this is reported for a DBA to fix.
+                        bool sidDiffers = login.LoginType == "S" && login.Sid != null && secLogin.Sid != null
+                            && !login.Sid.AsSpan().SequenceEqual(secLogin.Sid);
+                        if (sidDiffers)
+                            result.Log("Failed", login.LoginName, $"SID differs for login [{login.LoginName}]: its database access may break after a failover. Drop the login on the secondary and sync again to recreate it with the primary's SID.");
 
                         if (login.LoginType == "S")
                         {
@@ -55,10 +63,10 @@ public class LoginSyncModule : ISyncModule
                                 var policy = login.IsPolicyChecked ? "ON" : "OFF";
                                 var expiration = login.IsExpirationChecked ? "ON" : "OFF";
                                 await secConn.ExecuteAsync(login.IsPolicyChecked
-                                    ? $"ALTER LOGIN {Q(login.LoginName)} WITH CHECK_POLICY = {policy}, CHECK_EXPIRATION = {expiration}"
-                                    : $"ALTER LOGIN {Q(login.LoginName)} WITH CHECK_EXPIRATION = {expiration}, CHECK_POLICY = {policy}");
+                                    ? $"ALTER LOGIN {SqlName.Quote(login.LoginName)} WITH CHECK_POLICY = {policy}, CHECK_EXPIRATION = {expiration}"
+                                    : $"ALTER LOGIN {SqlName.Quote(login.LoginName)} WITH CHECK_EXPIRATION = {expiration}, CHECK_POLICY = {policy}");
                                 updated = true;
-                                result.Messages.Add($"Updated password policy: {login.LoginName} (CHECK_POLICY={policy}, CHECK_EXPIRATION={expiration})");
+                                result.Log("Updated", login.LoginName, $"Updated password policy: {login.LoginName} (CHECK_POLICY={policy}, CHECK_EXPIRATION={expiration})");
                             }
 
                             // Password — only when the hash on the secondary differs from the primary.
@@ -67,7 +75,7 @@ public class LoginSyncModule : ISyncModule
                             {
                                 await UpdateLoginPasswordAsync(secConn, login);
                                 updated = true;
-                                result.Messages.Add($"Synced password: {login.LoginName}");
+                                result.Log("Updated", login.LoginName, $"Synced password: {login.LoginName}");
                             }
                         }
 
@@ -75,12 +83,22 @@ public class LoginSyncModule : ISyncModule
                         if (login.IsDisabled != secLogin.IsDisabled)
                         {
                             var state = login.IsDisabled ? "DISABLE" : "ENABLE";
-                            await secConn.ExecuteAsync($"ALTER LOGIN {Q(login.LoginName)} {state}");
+                            await secConn.ExecuteAsync($"ALTER LOGIN {SqlName.Quote(login.LoginName)} {state}");
                             updated = true;
-                            result.Messages.Add($"{(login.IsDisabled ? "Disabled" : "Enabled")} login: {login.LoginName}");
+                            result.Log("Updated", login.LoginName, $"{(login.IsDisabled ? "Disabled" : "Enabled")} login: {login.LoginName}");
                         }
 
-                        if (updated)
+                        // Default database
+                        if (!string.Equals(login.DefaultDatabase, secLogin.DefaultDatabase, StringComparison.OrdinalIgnoreCase))
+                        {
+                            await secConn.ExecuteAsync($"ALTER LOGIN {SqlName.Quote(login.LoginName)} WITH DEFAULT_DATABASE = {SqlName.Quote(login.DefaultDatabase ?? "master")}");
+                            updated = true;
+                            result.Log("Updated", login.LoginName, $"Updated default database: {login.LoginName} ({secLogin.DefaultDatabase} → {login.DefaultDatabase})");
+                        }
+
+                        if (sidDiffers)
+                            result.ObjectsFailed++;
+                        else if (updated)
                             result.ObjectsUpdated++;
                         else
                             result.ObjectsUnchanged++;   // identical — nothing written to the secondary
@@ -89,7 +107,7 @@ public class LoginSyncModule : ISyncModule
                 catch (Exception ex)
                 {
                     result.ObjectsFailed++;
-                    result.Messages.Add($"Failed login [{login.LoginName}]: {ex.Message}");
+                    result.Log("Failed", login.LoginName, $"Failed login [{login.LoginName}]: {ex.Message}");
                     _logger.LogError(ex, "Failed to sync login {Login}", login.LoginName);
                 }
             }
@@ -131,6 +149,9 @@ public class LoginSyncModule : ISyncModule
 
     private async Task CreateLoginAsync(SqlConnection conn, LoginInfo login)
     {
+        if (login.LoginType == "S" && login.PasswordHash == null)
+            throw new InvalidOperationException("The password hash could not be read from the primary. SqlSync's login there needs CONTROL SERVER or sysadmin.");
+
         if (login.LoginType == "S" && login.PasswordHash != null)
         {
             var pwdHex = "0x" + BitConverter.ToString(login.PasswordHash).Replace("-", "");
@@ -139,18 +160,18 @@ public class LoginSyncModule : ISyncModule
             var policy = login.IsPolicyChecked ? "ON" : "OFF";
             var expiration = login.IsExpirationChecked ? "ON" : "OFF";
             var sql = sidHex != null
-                ? $"CREATE LOGIN {Q(login.LoginName)} WITH PASSWORD = {pwdHex} HASHED, SID = {sidHex}, DEFAULT_DATABASE = {Q(login.DefaultDatabase ?? "master")}, CHECK_POLICY = {policy}, CHECK_EXPIRATION = {expiration}"
-                : $"CREATE LOGIN {Q(login.LoginName)} WITH PASSWORD = {pwdHex} HASHED, DEFAULT_DATABASE = {Q(login.DefaultDatabase ?? "master")}, CHECK_POLICY = {policy}, CHECK_EXPIRATION = {expiration}";
+                ? $"CREATE LOGIN {SqlName.Quote(login.LoginName)} WITH PASSWORD = {pwdHex} HASHED, SID = {sidHex}, DEFAULT_DATABASE = {SqlName.Quote(login.DefaultDatabase ?? "master")}, CHECK_POLICY = {policy}, CHECK_EXPIRATION = {expiration}"
+                : $"CREATE LOGIN {SqlName.Quote(login.LoginName)} WITH PASSWORD = {pwdHex} HASHED, DEFAULT_DATABASE = {SqlName.Quote(login.DefaultDatabase ?? "master")}, CHECK_POLICY = {policy}, CHECK_EXPIRATION = {expiration}";
             await conn.ExecuteAsync(sql);
         }
         else if (login.LoginType is "U" or "G")
         {
             await conn.ExecuteAsync(
-                $"CREATE LOGIN {Q(login.LoginName)} FROM WINDOWS WITH DEFAULT_DATABASE = {Q(login.DefaultDatabase ?? "master")}");
+                $"CREATE LOGIN {SqlName.Quote(login.LoginName)} FROM WINDOWS WITH DEFAULT_DATABASE = {SqlName.Quote(login.DefaultDatabase ?? "master")}");
         }
 
         if (login.IsDisabled)
-            await conn.ExecuteAsync($"ALTER LOGIN {Q(login.LoginName)} DISABLE");
+            await conn.ExecuteAsync($"ALTER LOGIN {SqlName.Quote(login.LoginName)} DISABLE");
     }
 
     // Sets only the password hash; the policy flags are synced separately so they are left as they are.
@@ -158,14 +179,6 @@ public class LoginSyncModule : ISyncModule
     {
         if (login.PasswordHash == null) return;
         var pwdHex = "0x" + BitConverter.ToString(login.PasswordHash).Replace("-", "");
-        await conn.ExecuteAsync($"ALTER LOGIN {Q(login.LoginName)} WITH PASSWORD = {pwdHex} HASHED");
+        await conn.ExecuteAsync($"ALTER LOGIN {SqlName.Quote(login.LoginName)} WITH PASSWORD = {pwdHex} HASHED");
     }
-
-    // Bracket-quotes an identifier (equivalent to QUOTENAME), so names containing ']' can't break the statement.
-    private static string Q(string name) => "[" + name.Replace("]", "]]") + "]";
-
-    private HashSet<string> GetExcludeList(string? json) =>
-        string.IsNullOrWhiteSpace(json)
-            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            : new HashSet<string>(System.Text.Json.JsonSerializer.Deserialize<List<string>>(json) ?? new(), StringComparer.OrdinalIgnoreCase);
 }

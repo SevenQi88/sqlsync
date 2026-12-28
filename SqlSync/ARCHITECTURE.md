@@ -32,7 +32,7 @@ SqlSync/
 │   ├── SqlSync.Web/              # ASP.NET Core MVC web application
 │   │   ├── Controllers/          # 9 controllers (Account, Groups, History, Home, Instances, MismatchAlerts, Reports, Sync, Users)
 │   │   ├── Views/                # Razor views, one folder per controller
-│   │   ├── Services/             # WebEmailReportService, WebAgRoleCheckService
+│   │   ├── Services/             # WebEmailReportService, WebAgRoleCheckService, SessionValidator
 │   │   ├── wwwroot/              # favicon only (Bootstrap and icons load from the jsDelivr CDN)
 │   │   ├── appsettings.json
 │   │   └── Program.cs
@@ -111,6 +111,8 @@ Pure domain library — no I/O, no SQL, no web.
 
 **DTOs** (`DTOs/`) — wire types used by sync modules and views: `LoginInfo`, `OperatorInfo`, `AlertInfo`, `JobInfo`, `LinkedServerInfo`, `AgRoleStatus`.
 
+**Helpers** (`Helpers/`) — `ExcludeList` (reads the exclude JSON arrays) and `ConnectionStringPassword` (reads and sets passwords, with quoting).
+
 **Interfaces** (`Interfaces/`)
 - Repository contracts: `IInstanceRepository`, `ISyncGroupRepository`, `ISyncHistoryRepository`, `IEmailReportRepository`, `IAgRoleMismatchRepository`, `IMismatchAlertConfigRepository`, `IUserRepository`
 - Service contracts: `IEmailReportService`, `IAgRoleCheckService`, `ISyncModule`
@@ -124,6 +126,7 @@ Pure domain library — no I/O, no SQL, no web.
 Data-access layer. One Dapper-backed repository per Core interface, plus:
 
 - **`DbConnectionFactory`** — Singleton holding the central DB connection string; produces fresh `SqlConnection` instances on demand
+- **`AgRoleProbe`** — Reads an instance's server name and live AG role, and keeps "could not be read" separate from "standalone"
 - **`ValidationService`** — Cross-instance comparison logic used by the "Validate" UI feature
 
 All SQL is inline (no EF Core, no migrations framework). Schema is managed by the three scripts in `db/`.
@@ -134,24 +137,24 @@ Heart of the system.
 
 **`SyncOrchestrator`** drives one sync run:
 1. Look up the group → resolve the primary instance.
-2. **Pre-sync guard**: verify the primary's configured `Role` is `Primary`. If not (e.g. failover occurred and the operator hasn't updated SqlSync yet), abort with status `Skipped`.
-3. Insert a `SyncHistory` header row with status `Running`.
+2. Insert a `SyncHistory` header row with status `Running`.
+3. **Pre-sync guard**: verify that the primary's configured `Role` and its live AG role are both `Primary`. If not, abort with status `Skipped`. If the live role can't be read, abort with status `Failed`.
 4. Build the module pipeline from `SyncConfiguration` flags (`SyncLogins`, `SyncServerRoles`, `SyncOperators`, `SyncAlerts`, `SyncJobs`, `SyncLinkedServers`).
-5. For each secondary (ordered by `SyncOrder`), for each module → call `module.ExecuteAsync(primary, secondary, config)`.
+5. For each secondary (ordered by `SyncOrder`), check that it can be reached and is not the same server as the primary. Then for each module → call `module.ExecuteAsync(primary, secondary, config)`.
 6. Persist per-item rows to `SyncHistoryDetail`.
 7. Update `SyncHistory` to `Success` / `PartialSuccess` / `Failed`.
 8. Trigger a post-sync email report.
 
-**Modules** (`Modules/`) — each implements `ISyncModule.ExecuteAsync(SqlInstance primary, SqlInstance secondary, SyncConfiguration config)` and returns a `SyncModuleResult` (counters + per-item messages):
+**Modules** (`Modules/`) — each implements `ISyncModule.ExecuteAsync(SqlInstance primary, SqlInstance secondary, SyncConfiguration config)` and returns a `SyncModuleResult` (counters + one `SyncItem` per object):
 
 | Module | What it syncs | Notes |
 |---|---|---|
-| `LoginSyncModule` | SQL & Windows logins, password hashes, enabled/disabled state | SQL logins push primary's password hash to secondary every sync (no comparison) — guarantees match. Excludes via `ExcludeLoginList` JSON array. |
-| `ServerRoleSyncModule` | Server role memberships | Adds missing memberships; removes memberships on the secondary that aren't on the primary |
+| `LoginSyncModule` | SQL & Windows logins, password hashes and policy, default database, enabled/disabled state | Only differences are written. A SQL login with a different SID is reported as failed, never dropped. Excludes via `ExcludeLoginList` JSON array. |
+| `ServerRoleSyncModule` | User-defined server roles and all server role memberships | Adds missing roles and memberships; never removes any. Skips members in `ExcludeLoginList`. |
 | `OperatorSyncModule` | `msdb.dbo.sysoperators` rows | |
 | `AlertSyncModule` | `msdb.dbo.sysalerts` + notifications | |
-| `JobSyncModule` | `msdb.dbo.sysjobs` including steps and schedules | Full replacement: drop + recreate to guarantee fidelity |
-| `LinkedServerSyncModule` | `sys.servers` linked-server definitions | Best-effort recreation; security depends on remote login type |
+| `JobSyncModule` | `msdb.dbo.sysjobs` including steps, schedules, notifications and step proxies | Always disabled on the secondary. A job whose definition differs is dropped and recreated in one transaction. |
+| `LinkedServerSyncModule` | `sys.servers` linked-server definitions | Options are changed in place. Dropped and recreated only when the connection definition differs, which resets login mappings to self-mapping. |
 
 Adding a new sync target = implement `ISyncModule`, add a `SyncXxx` flag to `SyncConfiguration`, register the module in `SyncOrchestrator.BuildModules`.
 
@@ -181,7 +184,8 @@ ASP.NET Core MVC application. Cookie auth, DI-wired services, built-in .NET logg
 - All controllers carry `[Authorize]` by default; `AccountController` actions are `[AllowAnonymous]` for login.
 - Authorization is dual-track:
   - `User.IsInRole("SysAdmin")` → unrestricted
-  - Otherwise → `CanAccessGroupAsync(groupId)` checks `UserSyncGroupAccess`
+  - Otherwise → `CanAccessGroupAsync(groupId)` checks `UserSyncGroupAccess`. Creating or editing a group also checks that the user may use every selected instance.
+- `SessionValidator` checks the cookie against `AppUsers` on every request, so deactivating a user or changing their role takes effect at once.
 
 ### 4.5 SqlSync.WorkerService
 
@@ -195,9 +199,9 @@ flowchart TD
     RoleCheck -- no  --> ForEachGroup
     RunRoleCheck --> ForEachGroup[For each active SyncGroup]
     ForEachGroup --> DueCheck{group's<br/>IntervalMinutes elapsed?}
-    DueCheck -- no  --> NextGroup
+    DueCheck -- no  --> Summary
     DueCheck -- yes --> RunSync[SyncOrchestrator.RunAsync]
-    RunSync --> Summary{daily summary<br/>window + not<br/>already sent today?}
+    RunSync --> Summary{daily summary time<br/>passed + not<br/>already sent today?}
     Summary -- yes --> SendSummary[SendDailySummaryAsync]
     Summary -- no  --> NextGroup
     SendSummary --> NextGroup[next group]
@@ -207,7 +211,7 @@ flowchart TD
 Key behaviors:
 - **Per-group cadence** — Each group has its own `IntervalMinutes`. The loop ticks every minute and only runs syncs that are actually due.
 - **AG role check** — Configured by `AgRoleCheck:IntervalMinutes` (default 5 min). Compares each registered instance's configured role to its actual AG role and records `AgRoleMismatchLog` rows.
-- **Daily summary** — Each group with `SendDailySummary=1` gets exactly one summary per day at `DailySummaryTime` (server local time).
+- **Daily summary** — Each group with `SendDailySummary=1` gets one summary per day, at the first tick at or after `DailySummaryTime` (server local time), whether or not a sync is due. `EmailReportHistory` stops a restart from sending it twice.
 - **Email idempotency** — Mismatch detection/resolution emails are gated by `AlertEmailSentDate` / `ResolutionEmailSentAt` columns so a worker restart can't duplicate.
 
 ---
@@ -466,11 +470,13 @@ sequenceDiagram
     GR-->>O: SyncGroup + Configuration
     O->>IR: GetByIdAsync(PrimaryInstanceId)
     IR-->>O: SqlInstance
-    alt Role != "Primary"
+    O->>HR: InsertHistoryAsync(Running)
+    HR-->>O: historyId
+    O->>Pri: read live AG role
+    alt Configured or live role is not Primary
+        O->>HR: UpdateHistoryAsync(Skipped)
         O-->>T: SyncResult{Skipped, "possible failover"}
     else
-        O->>HR: InsertHistoryAsync(Running)
-        HR-->>O: historyId
         O->>O: BuildModules(config flags)
         loop For each secondary in group
             O->>IR: GetByIdAsync(secondary)
@@ -496,19 +502,19 @@ sequenceDiagram
 |---|---|
 | `Success` | Orchestrator finished, every module reported `Success=true` and zero per-item failures |
 | `PartialSuccess` | Orchestrator finished, but at least one item or module reported a failure |
-| `Failed` | Orchestrator threw an unrecoverable exception |
-| `Skipped` | Pre-sync guard rejected the run (primary not in `Primary` role) |
+| `Failed` | Orchestrator threw an unrecoverable exception, or the primary's live role could not be read |
+| `Skipped` | Pre-sync guard rejected the run (configured or live role is not `Primary`) |
 | `Running` | Run still in flight (header inserted, not yet updated) |
 
 ### Failure isolation
 
-Per-module exceptions are caught inside each module and surface as `result.ObjectsFailed++` and per-item messages in `SyncHistoryDetail`. The orchestrator continues on to the next module / secondary. Only an unhandled exception in the orchestrator itself yields `Failed`. This means a faulty linked-server row never blocks login sync, for example.
+Per-module exceptions are caught inside each module and surface as `Failed` rows in `SyncHistoryDetail`. An error that stops a whole module, or a secondary that can't be reached, is also written to `SyncHistory.ErrorMessage`. The orchestrator continues on to the next module / secondary. Only an unhandled exception in the orchestrator itself yields `Failed`. This means a faulty linked-server row never blocks login sync, for example.
 
 ---
 
 ## 8. AG Role Monitoring
 
-The worker periodically asks each registered active instance "what AG role are you actually playing right now?" via `IAgRoleCheckService.CheckAllInstanceRolesAsync()`. If it differs from `SqlInstances.Role`:
+The worker periodically asks each registered active instance "what AG role are you actually playing right now?" via `IAgRoleCheckService.CheckAllInstanceRolesAsync()`. If an instance can't be reached, its mismatch state is left as it is. If the role differs from `SqlInstances.Role`:
 
 1. A row is inserted into `AgRoleMismatchLog` with `IsResolved=0`, `DetectedAt=now`.
 2. `SendPendingDetectionAlertsAsync` emails the configured recipients **once per mismatch row**, with no daily reminders (gated by `AlertEmailSentDate`).
@@ -543,7 +549,7 @@ If a failover happens between two scheduled syncs and the old primary becomes a 
 |---|---|---|
 | AG role check + alert emails | Every `AgRoleCheck:IntervalMinutes` (default 5) | `appsettings.json` |
 | Per-group scheduled sync | Each group's `IntervalMinutes` (default 60) | `SyncConfiguration.IntervalMinutes` |
-| Daily summary email | Once per day, at `DailySummaryTime` (server local) | `EmailReportConfiguration` |
+| Daily summary email | Once per day, at or shortly after `DailySummaryTime` (server local) | `EmailReportConfiguration` |
 
 In-memory dictionaries (`_lastSyncTime`, `_lastDailySummaryDate`, `_lastRoleCheckTime`) track timing; the worker treats a restart as "I just ticked at startup" — so a freshly-restarted worker may run an extra cycle, which is harmless (sync modules are idempotent by design).
 

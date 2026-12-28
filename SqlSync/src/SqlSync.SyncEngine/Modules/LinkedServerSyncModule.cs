@@ -64,7 +64,7 @@ public class LinkedServerSyncModule : ISyncModule
                         if (created != null) await ApplyOptionDifferencesAsync(secConn, ls, created);
 
                         result.ObjectsCreated++;
-                        result.Messages.Add($"Created linked server: {ls.Name}");
+                        result.Log("Created", ls.Name, $"Created linked server: {ls.Name}");
                         continue;
                     }
 
@@ -96,13 +96,13 @@ public class LinkedServerSyncModule : ISyncModule
                     else
                     {
                         result.ObjectsUpdated++;
-                        result.Messages.Add($"Updated linked server: {ls.Name} ({string.Join("; ", changes)})");
+                        result.Log("Updated", ls.Name, $"Updated linked server: {ls.Name} ({string.Join("; ", changes)})");
                     }
                 }
                 catch (Exception ex)
                 {
                     result.ObjectsFailed++;
-                    result.Messages.Add($"Failed linked server [{ls.Name}]: {ex.Message}");
+                    result.Log("Failed", ls.Name, $"Failed linked server [{ls.Name}]: {ex.Message}");
                     _logger.LogError(ex, "Failed to sync linked server {Server}", ls.Name);
                 }
             }

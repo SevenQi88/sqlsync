@@ -1,4 +1,5 @@
 using SqlSync.Core.Interfaces;
+using SqlSync.Core.Models;
 using SqlSync.SyncEngine;
 
 namespace SqlSync.WorkerService;
@@ -48,7 +49,6 @@ public class Worker : BackgroundService
         var orchestrator     = scope.ServiceProvider.GetRequiredService<SyncOrchestrator>();
 
         var now   = DateTime.Now;
-        var today = DateOnly.FromDateTime(now);
 
         // ── 1. AG Role Check (every N minutes, configurable) ─────────────────
         var roleCheckInterval = _config.GetValue("AgRoleCheck:IntervalMinutes", 5);
@@ -83,36 +83,44 @@ public class Worker : BackgroundService
             if (minutesSinceLastSync < intervalMinutes)
             {
                 _logger.LogDebug(
-                    "Group '{Group}' skipped — next sync in {Remaining:F0} min (interval: {Interval} min)",
+                    "Group '{Group}' not due — next sync in {Remaining:F0} min (interval: {Interval} min)",
                     group.GroupName,
                     intervalMinutes - minutesSinceLastSync,
                     intervalMinutes);
-                continue;
             }
-
-            _logger.LogInformation(
-                "Starting scheduled sync for group '{Group}' (interval: {Interval} min)",
-                group.GroupName, intervalMinutes);
-
-            _lastSyncTime[group.GroupId] = now;
-            await orchestrator.RunAsync(group.GroupId, "Scheduled");
-
-            // ── 3. Daily summary email ────────────────────────────────────────
-            var emailConfig = await emailRepo.GetConfigByGroupAsync(group.GroupId);
-            if (emailConfig is { IsEnabled: true, SendDailySummary: true })
+            else
             {
-                var summaryTime  = emailConfig.DailySummaryTime;
-                bool isTimeWindow = now.TimeOfDay >= summaryTime &&
-                                    now.TimeOfDay < summaryTime.Add(TimeSpan.FromMinutes(1));
-                bool alreadySent  = _lastDailySummaryDate.TryGetValue(group.GroupId, out var lastSent)
-                                    && lastSent == today;
-                if (isTimeWindow && !alreadySent)
-                {
-                    _logger.LogInformation("Sending daily summary for group '{Group}'", group.GroupName);
-                    await emailService.SendDailySummaryAsync(group.GroupId);
-                    _lastDailySummaryDate[group.GroupId] = today;
-                }
+                _logger.LogInformation(
+                    "Starting scheduled sync for group '{Group}' (interval: {Interval} min)",
+                    group.GroupName, intervalMinutes);
+
+                _lastSyncTime[group.GroupId] = now;
+                await orchestrator.RunAsync(group.GroupId, "Scheduled");
             }
+
+            // ── 3. Daily summary email — independent of whether a sync was due ──
+            try { await SendDailySummaryIfDueAsync(group, emailRepo, emailService); }
+            catch (Exception ex) { _logger.LogError(ex, "Daily summary failed for group '{Group}'", group.GroupName); }
         }
+    }
+
+    // Sends once per day, at the first tick at or after DailySummaryTime. A long sync or a restart can
+    // delay it but not skip it, and EmailReportHistory stops a restart from sending it twice.
+    private async Task SendDailySummaryIfDueAsync(SyncGroup group, IEmailReportRepository emailRepo, IEmailReportService emailService)
+    {
+        var now   = DateTime.Now;
+        var today = DateOnly.FromDateTime(now);
+        if (_lastDailySummaryDate.GetValueOrDefault(group.GroupId) == today) return;
+
+        var emailConfig = await emailRepo.GetConfigByGroupAsync(group.GroupId);
+        if (emailConfig is not { IsEnabled: true, SendDailySummary: true }) return;
+        if (now.TimeOfDay < emailConfig.DailySummaryTime) return;
+
+        if (!await emailRepo.HasDailySummaryAsync(group.GroupId, now))
+        {
+            _logger.LogInformation("Sending daily summary for group '{Group}'", group.GroupName);
+            await emailService.SendDailySummaryAsync(group.GroupId);
+        }
+        _lastDailySummaryDate[group.GroupId] = today;
     }
 }

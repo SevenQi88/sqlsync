@@ -58,7 +58,7 @@ public class OperatorSyncModule : ISyncModule
                                 @weekday_pager_end_time = @WeekdayPagerEndTime,
                                 @pager_days = @PagerDays", op);
                         result.ObjectsCreated++;
-                        result.Messages.Add($"Created operator: {op.Name}");
+                        result.Log("Created", op.Name, $"Created operator: {op.Name}");
                     }
                     else
                     {
@@ -72,13 +72,13 @@ public class OperatorSyncModule : ISyncModule
                                 @weekday_pager_end_time = @WeekdayPagerEndTime,
                                 @pager_days = @PagerDays", op);
                         result.ObjectsUpdated++;
-                        result.Messages.Add($"Updated operator: {op.Name}");
+                        result.Log("Updated", op.Name, $"Updated operator: {op.Name}");
                     }
                 }
                 catch (Exception ex)
                 {
                     result.ObjectsFailed++;
-                    result.Messages.Add($"Failed operator [{op.Name}]: {ex.Message}");
+                    result.Log("Failed", op.Name, $"Failed operator [{op.Name}]: {ex.Message}");
                     _logger.LogError(ex, "Failed to sync operator {Op}", op.Name);
                 }
             }

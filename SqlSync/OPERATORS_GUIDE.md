@@ -152,11 +152,11 @@ After creating, click **Edit** → scroll to **Sync Configuration**:
 | Sync Server Roles | Push server role memberships |
 | Sync Operators | Push `msdb.dbo.sysoperators` rows |
 | Sync Alerts | Push `msdb.dbo.sysalerts` + their notifications |
-| Sync Jobs | Push SQL Agent jobs, including steps and schedules. **Full replacement** — jobs are dropped & recreated to guarantee fidelity. |
-| Sync Linked Servers | Push linked-server definitions. *(Self-mapping logins must be re-configured manually for non-trivial security cases.)* |
+| Sync Jobs | Push SQL Agent jobs, including steps, schedules and notifications. Jobs are always **disabled** on secondaries. A job is dropped & recreated only when its definition differs. |
+| Sync Linked Servers | Push linked-server definitions. Password-based login mappings must be added manually on each secondary. They are kept unless the connection definition changes, which re-creates the linked server. |
 | Interval (minutes) | How often the Worker syncs this group. Default 60. |
-| Exclude Logins | Comma-separated list of login names to skip |
-| Exclude Jobs | Comma-separated list of job names to skip |
+| Exclude Logins | JSON array of login names to skip, e.g. `["login1","login2"]`. They are also never added to server roles. |
+| Exclude Jobs | JSON array of job names to skip, e.g. `["job1","job2"]`. Use it for jobs that must stay enabled on both servers. |
 
 ### Trigger a manual sync
 
@@ -164,7 +164,7 @@ On the **Sync Groups** list, click the **Sync** (▶) button next to a group. Th
 
 ### Validate
 
-The **Validate** button on a group compares the primary against every active secondary and reports drift at the database level (state, recovery model, compatibility level, collation). Read-only — nothing is modified.
+The **Validate** button on a group compares logins, server roles, jobs, operators and linked servers on the primary with every secondary and reports the differences. It skips excluded logins and jobs, and flags jobs that are enabled on a secondary. Read-only — nothing is modified.
 
 ---
 
@@ -181,13 +181,13 @@ Shows the 100 most recent sync runs across all groups (filtered by your access i
 | Status | Meaning |
 |---|---|
 | `Success` | Everything synced cleanly |
-| `PartialSuccess` | Some items failed — drill in for specifics |
-| `Failed` | The orchestrator threw — usually a connectivity or permission problem |
-| `Skipped` | Pre-sync guard rejected — the primary's configured role is not `Primary`. Resolve any AG role mismatch and try again. |
+| `PartialSuccess` | Some items failed, or a secondary could not be reached — drill in for specifics |
+| `Failed` | The run stopped — usually because the primary could not be reached or its live AG role could not be checked |
+| `Skipped` | Pre-sync guard rejected — the primary's configured role or its live AG role is not `Primary`. Nothing was copied. Resolve any AG role mismatch and try again. |
 
 ### Drilling in
 
-Click **Detail** on any row. The detail page lists every item touched by that run: object type (Login, Job, …), object name, action (`Created`, `Updated`, `Failed`), target instance, and any error message. Use this to confirm what changed and to debug failures.
+Click **Detail** on any row. The detail page lists every item touched by that run: object type (Login, Job, …), object name, action (`Created`, `Updated`, `Skipped`, `Failed`), target instance, and any error message. Use this to confirm what changed and to debug failures.
 
 ### Purging old logs
 
@@ -219,7 +219,7 @@ Click **Configure** next to a sync group:
 | After Each Sync | Email immediately after every sync run |
 | Failure Only | Only email when sync failed or partial-failed |
 | Daily Summary | One summary per day at the time below |
-| Daily Summary Time | Server local time, HH:MM:SS |
+| Daily Summary Time | Server local time, HH:MM:SS. Sent at or shortly after this time. |
 
 Save.
 
@@ -239,7 +239,7 @@ Every `AgRoleCheck:IntervalMinutes` minutes (default **5**), the Worker Service 
 
 ### Why it matters
 
-If a failover happens and the SqlSync `Role` on an instance is no longer correct, blindly running sync would push data in the wrong direction. The **pre-sync guard** in the orchestrator aborts the next scheduled sync with status `Skipped` until an operator updates the configured role.
+If a failover happens and the SqlSync `Role` on an instance is no longer correct, blindly running sync would push data in the wrong direction. Before every run, the **pre-sync guard** reads the primary's live AG role as well as its configured role. If either is not `Primary`, the run is recorded as `Skipped` and nothing is copied, until an operator updates the roles and the group's primary instance.
 
 ### Viewing mismatches
 
@@ -253,7 +253,9 @@ If a failover happens and the SqlSync `Role` on an instance is no longer correct
 
 1. **Verify** the actual AG role in SQL Server.
 2. Go to **Instances** → **Edit** the affected instance → set **Role** to match reality → Save.
-3. The Worker flips the mismatch row to resolved on its next 5-minute cycle and sends a resolution email.
+3. After a failover, enable the needed SQL Agent jobs on the new primary **before** you change the group's **Primary Instance**. The next sync disables them on the old primary, so check there first which ones were enabled.
+4. **Sync Groups** → **Edit** each affected group → set the new **Primary Instance** → Save.
+5. The Worker flips the mismatch row to resolved on its next 5-minute cycle and sends a resolution email. If an instance can't be reached, its mismatch stays open.
 
 ### Alert email policy
 
@@ -302,7 +304,7 @@ Add multiple rows if you want to notify separate teams (e.g. DBA on-call + manag
 
 ### Deactivate / delete
 
-- Deactivating preserves the account but blocks login. You cannot deactivate your own account.
+- Deactivating preserves the account but blocks login. A signed-in user is signed out on their next click, and the same applies when their role changes. You cannot deactivate your own account.
 - Deleting is permanent. Group access rows are cascade-deleted.
 
 ---
@@ -328,7 +330,7 @@ Or use **services.msc** in Windows.
 The worker wakes up every 1 minute and:
 1. Runs the AG role check if its interval has elapsed → emits any pending detection/resolution emails.
 2. For each active sync group whose `IntervalMinutes` has elapsed since the last run → executes a full sync via `SyncOrchestrator.RunAsync`.
-3. For each group with daily summary enabled, if the configured time-of-day matches the current minute and we haven't sent today → emails the daily summary.
+3. For each group with daily summary enabled, if the configured time has passed and no summary was sent today → emails the daily summary.
 
 A restart causes one extra tick at boot; sync modules are idempotent so this is harmless.
 
@@ -416,7 +418,7 @@ If running under a domain account, set it via Services.msc → SqlSyncWorker →
 | **"This page can't be reached"** when browsing the site | IIS App Pool not started, or .NET 10 Hosting Bundle missing. Check Event Viewer → Application for ANCM errors. |
 | **HTTP 500.30 / 500.31** on startup | App is crashing on startup. Temporarily set `stdoutLogEnabled="true"` in `web.config`, hit the site, then read `logs\stdout*.log` in the site folder. Common cause: invalid connection string in `appsettings.Local.json`. |
 | **Login fails with valid password** | Default admin may have been changed. Confirm in `AppUsers` directly. If you've lost SysAdmin access, rename the existing `admin` row in `AppUsers`, set `DefaultAdmin:Password` in the web app's `appsettings.Local.json` and restart the web app. It creates a new `admin` account with that password. |
-| **Sync runs come back as `Skipped`** | Pre-sync guard: the primary's configured `Role` is no longer `Primary`. Check **Mismatch Log** and update the instance's role. |
+| **Sync runs come back as `Skipped`** | Pre-sync guard: the primary's configured `Role` or its live AG role is no longer `Primary`. Check **Mismatch Log** and update the instance's role. |
 | **Sync fails with "permission denied"** | The connection user on the *target* instance lacks `securityadmin`/`sysadmin`. Grant adequate permission and retry. |
 | **Test Connection fails** | Verify server name, login, password, network routing/firewall, and whether `TrustServerCertificate=True` is needed. |
 | **Email not sending** | Confirm Database Mail is enabled on the central server, the mail profile name in **Email Reports → Configure** matches a profile in `msdb.dbo.sysmail_profile` exactly (case-sensitive), and the SqlSync connection user can `EXECUTE msdb.dbo.sp_send_dbmail`. |
@@ -446,7 +448,7 @@ Yes — a sync group has one primary and any number of secondaries (rows in `Syn
 The connection fails, the sync run records status `Failed` with the connection error, and the next scheduled tick will try again. Past data is unaffected.
 
 **Q: Are passwords actually pushed every sync?**
-For SQL logins, yes — the primary's `password_hash` is unconditionally `ALTER LOGIN`-ed onto each secondary every cycle. This guarantees match even if someone manually changed the secondary password.
+No. Every sync compares the password hashes and updates the secondary only when they differ. If someone changes a SQL login's password on the secondary, the next sync sets it back to the primary's.
 
 **Q: Can I temporarily pause a group's schedule without losing settings?**
 Edit the group → uncheck **Active** → Save. The Worker skips inactive groups. Re-enable to resume.

@@ -25,7 +25,7 @@
                     <td>
                         @if (rs != null)
                         {
-                            <span class="badge bg-@rs.BadgeClass">@(rs.ActualAgRole ?? "Standalone")</span>
+                            <span class="badge bg-@rs.BadgeClass">@(rs.ActualAgRole ?? rs.BadgeText)</span>
                         }
                     </td>
                     <td><span class="badge @(inst.IsActive?"bg-success":"bg-secondary")">@(inst.IsActive?"Active":"Inactive")</span></td>
