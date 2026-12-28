@@ -63,3 +63,7 @@ The worker starts syncing scheduled groups as soon as it runs, so point it at a 
 - [Full user manual](SqlSync-User-Manual.md): installation, every page and setting, security and troubleshooting
 - [Operator's guide](SqlSync/OPERATORS_GUIDE.md): shorter guide to daily use and updates
 - [Architecture](SqlSync/ARCHITECTURE.md): design, database tables and configuration
+
+## License
+
+SqlSync is released under the [MIT License](LICENSE).
