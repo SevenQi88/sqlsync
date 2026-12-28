@@ -355,6 +355,18 @@ For Windows-level service events (stops, restarts, crash), check the Windows **E
 
 > **Settings on the server:** published builds contain only placeholder settings. Before updating a server that keeps its real values in `appsettings.json`, copy them to `appsettings.Local.json` in the same folder. Updates overwrite `appsettings.json` but leave `appsettings.Local.json` alone.
 
+### Updating both with the script
+
+Use this when the website and the Worker are on the same server. `deploy\Update-SqlSync.ps1` checks the server, stops both programs, backs up both folders, copies the new files and starts the website. If copying fails, it puts the old files back.
+
+Run it in PowerShell as Administrator, first with `-WhatIf`, which changes nothing:
+
+```powershell
+.\Update-SqlSync.ps1 -Source D:\Deploy\publish -WebPath C:\inetpub\SqlSync -WorkerPath C:\Services\SqlSync.Worker -AppPool SqlSync -WhatIf
+```
+
+The Worker stays stopped until you run `Start-Service SqlSyncWorker`, or use `-StartWorker`. It syncs as soon as it starts. To go back to an earlier backup, use `-RestoreFrom <backup folder>` instead of `-Source`.
+
 ### Updating the web application
 
 ```bash
