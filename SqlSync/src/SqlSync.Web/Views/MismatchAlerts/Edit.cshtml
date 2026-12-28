@@ -1,0 +1,56 @@
+@model SqlSync.Core.Models.MismatchAlertConfig
+@{ ViewData["Title"] = Model.ConfigId == 0 ? "New Mismatch Alert Recipient" : "Edit Mismatch Alert Recipient"; }
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h2><i class="bi bi-bell"></i> @ViewData["Title"]</h2>
+    <a asp-action="Index" class="btn btn-outline-secondary"><i class="bi bi-arrow-left"></i> Back to list</a>
+</div>
+
+<form asp-action="Save" method="post" class="card p-3 shadow-sm">
+    @Html.AntiForgeryToken()
+    <input type="hidden" asp-for="ConfigId" />
+
+    <div class="form-check form-switch mb-3">
+        <input class="form-check-input" type="checkbox" asp-for="IsEnabled" />
+        <label class="form-check-label fw-semibold" asp-for="IsEnabled">Enabled</label>
+        <div class="form-text">Disabled rows are skipped at send time but kept for reference.</div>
+    </div>
+
+    <div class="mb-3">
+        <label class="form-label fw-semibold" asp-for="ToAddresses">To Addresses <span class="text-danger">*</span></label>
+        <input class="form-control" asp-for="ToAddresses" placeholder="ops@example.com; dba-team@example.com" required />
+        <div class="form-text">Semicolon-separated. Required.</div>
+    </div>
+
+    <div class="mb-3">
+        <label class="form-label fw-semibold" asp-for="CcAddresses">Cc Addresses</label>
+        <input class="form-control" asp-for="CcAddresses" placeholder="manager@example.com" />
+        <div class="form-text">Optional. Semicolon-separated.</div>
+    </div>
+
+    <div class="row g-3">
+        <div class="col-md-6">
+            <label class="form-label fw-semibold" asp-for="MailProfileName">Mail Profile</label>
+            <input class="form-control" asp-for="MailProfileName" />
+            <div class="form-text">SQL Server Database Mail profile name (case-sensitive).</div>
+        </div>
+        <div class="col-md-6">
+            <label class="form-label fw-semibold" asp-for="EmailSubjectPrefix">Subject Prefix</label>
+            <input class="form-control" asp-for="EmailSubjectPrefix" />
+            <div class="form-text">Prepended to the subject, e.g. <code>[SqlSync]</code>.</div>
+        </div>
+    </div>
+
+    <div class="mb-3 mt-3">
+        <label class="form-label fw-semibold" asp-for="Description">Description</label>
+        <input class="form-control" asp-for="Description" placeholder="e.g. Ops team primary on-call" />
+        <div class="form-text">Free-form note shown on the list page.</div>
+    </div>
+
+    <div class="d-flex gap-2">
+        <button type="submit" class="btn btn-primary">
+            <i class="bi bi-save"></i> Save
+        </button>
+        <a asp-action="Index" class="btn btn-outline-secondary">Cancel</a>
+    </div>
+</form>

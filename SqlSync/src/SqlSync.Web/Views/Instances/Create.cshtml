@@ -1,0 +1,68 @@
+@model SqlSync.Core.Models.SqlInstance
+@{ ViewData["Title"] = "Add Instance"; }
+
+<h2><i class="bi bi-plus-lg"></i> Add SQL Server Instance</h2>
+<div class="card shadow-sm mt-3" style="max-width:680px">
+    <div class="card-body">
+        <form asp-action="Create" method="post">
+            @Html.AntiForgeryToken()
+            <div class="mb-3">
+                <label class="form-label fw-bold">Instance Name</label>
+                <input asp-for="InstanceName" class="form-control" placeholder="SERVER01 or SERVER01\INSTANCE" />
+                <span asp-validation-for="InstanceName" class="text-danger small"></span>
+            </div>
+            <div class="mb-3">
+                <label class="form-label fw-bold">Role</label>
+                <select asp-for="Role" class="form-select">
+                    <option value="Primary">Primary</option>
+                    <option value="Secondary">Secondary</option>
+                </select>
+            </div>
+            <div class="mb-3">
+                <label class="form-label fw-bold">Connection String</label>
+                <input asp-for="ConnectionString" class="form-control" />
+            </div>
+            <div class="mb-3">
+                <label class="form-label fw-bold">Password</label>
+                <input type="password" name="newPassword" id="newPassword" class="form-control" placeholder="Enter password" autocomplete="new-password" />
+                <div class="mt-1">
+                    <button type="button" class="btn btn-outline-info btn-sm" id="testConnBtn">
+                        <i class="bi bi-plug"></i> Test Connection
+                    </button>
+                    <span id="testConnResult" class="ms-2 small"></span>
+                </div>
+            </div>
+            <div class="mb-3">
+                <label class="form-label fw-bold">Description</label>
+                <input asp-for="Description" class="form-control" placeholder="Optional description" />
+            </div>
+            <div class="mb-3">
+                <div class="form-check">
+                    <input asp-for="IsActive" class="form-check-input" type="checkbox" />
+                    <label class="form-check-label" asp-for="IsActive">Active</label>
+                </div>
+            </div>
+            <button type="submit" class="btn btn-primary"><i class="bi bi-save"></i> Save</button>
+            <a asp-action="Index" class="btn btn-outline-secondary ms-2">Cancel</a>
+        </form>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+document.getElementById('testConnBtn').addEventListener('click', function() {
+    const cs = document.querySelector('[name="ConnectionString"]').value;
+    const pwd = document.getElementById('newPassword').value;
+    const result = document.getElementById('testConnResult');
+    result.textContent = 'Testing...';
+    fetch('@Url.Action("TestConnection")', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connectionString: cs, password: pwd })
+    }).then(r => r.json()).then(d => {
+        result.textContent = d.message;
+        result.className = 'ms-2 small ' + (d.success ? 'text-success' : 'text-danger');
+    });
+});
+</script>
+}

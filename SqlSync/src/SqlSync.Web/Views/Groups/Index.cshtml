@@ -1,0 +1,51 @@
+@model IEnumerable<SqlSync.Core.Models.SyncGroup>
+@{ ViewData["Title"] = "Sync Groups"; }
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h2><i class="bi bi-collection"></i> Sync Groups</h2>
+    <a asp-action="Create" class="btn btn-primary"><i class="bi bi-plus-lg"></i> Create Group</a>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-body p-0">
+        <table class="table table-hover mb-0">
+            <thead class="table-dark">
+                <tr><th>Group Name</th><th>Primary Instance</th><th>Status</th><th>Actions</th></tr>
+            </thead>
+            <tbody>
+            @foreach (var g in Model)
+            {
+                <tr class="@(!g.IsActive ? "table-secondary" : "")">
+                    <td><strong>@g.GroupName</strong><br><small class="text-muted">@g.Description</small></td>
+                    <td><i class="bi bi-server"></i> @g.PrimaryInstance?.InstanceName</td>
+                    <td><span class="badge @(g.IsActive?"bg-success":"bg-secondary")">@(g.IsActive?"Active":"Inactive")</span></td>
+                    <td>
+                        <form asp-controller="Sync" asp-action="Run" method="post" class="d-inline">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="groupId" value="@g.GroupId" />
+                            <button class="btn btn-primary btn-sm btn-sync-now" data-group-name="@g.GroupName"><i class="bi bi-play"></i> Sync Now</button>
+                        </form>
+                        <a asp-controller="Sync" asp-action="Validate" asp-route-groupId="@g.GroupId" class="btn btn-outline-info btn-sm"><i class="bi bi-search"></i> Validate</a>
+                        <a asp-action="Edit" asp-route-id="@g.GroupId" class="btn btn-outline-secondary btn-sm"><i class="bi bi-pencil"></i></a>
+                        @if (g.IsActive)
+                        {
+                            <form asp-action="Delete" asp-route-id="@g.GroupId" method="post" class="d-inline" onsubmit="return confirm('Deactivate this group?')">
+                                @Html.AntiForgeryToken()
+                                <button class="btn btn-outline-danger btn-sm" title="Deactivate"><i class="bi bi-slash-circle"></i></button>
+                            </form>
+                        }
+                        else
+                        {
+                            <form asp-action="HardDelete" asp-route-id="@g.GroupId" method="post" class="d-inline"
+                                  onsubmit="return confirm('Permanently DELETE this group and all its members, configuration, history, email reports, and access grants? This cannot be undone.')">
+                                @Html.AntiForgeryToken()
+                                <button class="btn btn-danger btn-sm" title="Permanently Delete"><i class="bi bi-trash"></i></button>
+                            </form>
+                        }
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+</div>

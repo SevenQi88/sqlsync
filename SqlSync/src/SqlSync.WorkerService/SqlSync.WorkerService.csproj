@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <UserSecretsId>dotnet-SqlSync.WorkerService-3cf381f1-67f4-4be5-b2e5-92fd36cecaff</UserSecretsId>
+  </PropertyGroup>
+
+  <!-- Published builds are for 64-bit Windows and need the .NET 8 runtime on the server -->
+  <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Update="appsettings.Local.json" CopyToPublishDirectory="Never" />
+    <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="8.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SqlSync.Core\SqlSync.Core.csproj" />
+    <ProjectReference Include="..\SqlSync.Data\SqlSync.Data.csproj" />
+    <ProjectReference Include="..\SqlSync.SyncEngine\SqlSync.SyncEngine.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,85 @@
+@model IEnumerable<SqlSync.Core.Models.AgRoleMismatch>
+@{ ViewData["Title"] = "Role Mismatch Log"; }
+
+<div class="d-flex justify-content-between align-items-center">
+    <h2><i class="bi bi-exclamation-triangle text-danger"></i> AG Role Mismatch Log</h2>
+    @if (User.IsInRole("SysAdmin"))
+    {
+        <button class="btn btn-outline-danger" data-bs-toggle="modal" data-bs-target="#purgeMismatchModal">
+            <i class="bi bi-trash"></i> Purge Old Records
+        </button>
+    }
+</div>
+<p class="text-muted">History of detected AG role mismatches between configured and actual roles.</p>
+
+@if (User.IsInRole("SysAdmin"))
+{
+<!-- Purge Modal -->
+<div class="modal fade" id="purgeMismatchModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-trash text-danger"></i> Purge AG Role Mismatch Log</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <form asp-controller="Instances" asp-action="PurgeMismatches" method="post">
+                <div class="modal-body">
+                    <p>Delete <strong>resolved</strong> mismatch records that were resolved more than:</p>
+                    <div class="input-group" style="max-width:200px">
+                        <input type="number" name="days" value="30" min="1" class="form-control" />
+                        <span class="input-group-text">days</span>
+                    </div>
+                    <p class="text-muted mt-2 mb-0"><small>Active (unresolved) mismatches are never deleted. This cannot be undone.</small></p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-danger"><i class="bi bi-trash"></i> Purge</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+}
+
+@if (ViewBag.ErrorMessage != null)
+{
+    <div class="alert alert-danger">
+        <strong><i class="bi bi-x-octagon-fill"></i> Failed to load mismatch log:</strong>
+        <pre class="mb-0 mt-2" style="white-space:pre-wrap">@ViewBag.ErrorMessage</pre>
+        @if ((bool?)ViewBag.IsLikelyMigrationIssue == true)
+        {
+            <hr />
+            <strong>This looks like the central database hasn't been migrated to the latest schema.</strong>
+            <p class="mb-0 mt-1">Run <code>db/01_CreateCentralDb.sql</code> against the central server in SSMS or via <code>sqlcmd</code>. The script is idempotent — only the missing columns are added.</p>
+        }
+    </div>
+}
+
+<div class="card shadow-sm">
+    <div class="card-body p-0">
+        <table class="table table-hover mb-0">
+            <thead class="table-dark">
+                <tr><th>Instance</th><th>Configured</th><th>Actual AG</th><th>Detected</th><th>Resolved</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+            @foreach (var m in Model)
+            {
+                <tr class="@(!m.IsResolved ? "table-danger" : "")">
+                    <td><i class="bi bi-server"></i> @m.InstanceName</td>
+                    <td><span class="badge bg-primary">@m.ConfiguredRole</span></td>
+                    <td><span class="badge bg-danger">@m.ActualAgRole</span></td>
+                    <td>@m.DetectedAt.ToString("yyyy-MM-dd HH:mm")</td>
+                    <td>@(m.ResolvedAt.HasValue ? m.ResolvedAt.Value.ToString("yyyy-MM-dd HH:mm") : "—")</td>
+                    <td>
+                        @if (m.IsResolved)
+                        { <span class="badge bg-success">Resolved</span> }
+                        else
+                        { <span class="badge bg-danger">Active</span> }
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+</div>
+<a asp-controller="Instances" asp-action="Index" class="btn btn-outline-secondary mt-3"><i class="bi bi-arrow-left"></i> Back to Instances</a>

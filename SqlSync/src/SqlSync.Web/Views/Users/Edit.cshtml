@@ -1,0 +1,79 @@
+@model SqlSync.Web.Models.EditUserViewModel
+@{
+    ViewData["Title"] = "Edit User";
+    var allGroups = ViewBag.AllGroups as IEnumerable<SqlSync.Core.Models.SyncGroup> ?? new List<SqlSync.Core.Models.SyncGroup>();
+    var userAccess = ViewBag.UserAccess as HashSet<int> ?? new HashSet<int>();
+}
+
+<h2><i class="bi bi-person-gear"></i> Edit User: @Model.Username</h2>
+<form asp-action="Edit" method="post">
+    @Html.AntiForgeryToken()
+    <input asp-for="UserId" type="hidden" />
+    <input asp-for="Username" type="hidden" />
+    <div class="row g-4">
+        <div class="col-md-6">
+            <div class="card shadow-sm h-100">
+                <div class="card-header fw-bold">User Settings</div>
+                <div class="card-body">
+                    @if (!ViewData.ModelState.IsValid)
+                    {
+                        <div class="alert alert-danger py-2 small">@Html.ValidationSummary(false)</div>
+                    }
+                    <div class="mb-3">
+                        <label class="form-label">Username</label>
+                        <input class="form-control" value="@Model.Username" disabled />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Display Name</label>
+                        <input asp-for="DisplayName" class="form-control" />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Role</label>
+                        <select asp-for="Role" class="form-select">
+                            <option value="User">User</option>
+                            <option value="SysAdmin">SysAdmin</option>
+                        </select>
+                    </div>
+                    <div class="form-check mb-3">
+                        <input asp-for="IsActive" class="form-check-input" type="checkbox" />
+                        <label class="form-check-label" asp-for="IsActive">Active</label>
+                    </div>
+                    <hr />
+                    <div class="mb-3">
+                        <label class="form-label">Reset Password <small class="text-muted">(leave blank to keep current)</small></label>
+                        <input asp-for="NewPassword" class="form-control" type="password" autocomplete="new-password" />
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="card shadow-sm h-100">
+                <div class="card-header fw-bold">Sync Group Access</div>
+                <div class="card-body">
+                    <p class="text-muted small">Select which Sync Groups this user can view. SysAdmin users always see all groups regardless of this setting.</p>
+                    <div class="border rounded p-2" style="max-height: 350px; overflow-y: auto;">
+                        @foreach (var g in allGroups)
+                        {
+                            <div class="form-check mb-1">
+                                <input class="form-check-input" type="checkbox" name="GroupIds" value="@g.GroupId"
+                                       id="grp_@g.GroupId" @(userAccess.Contains(g.GroupId) ? "checked" : "") />
+                                <label class="form-check-label" for="grp_@g.GroupId">
+                                    @g.GroupName
+                                    @if (!g.IsActive) { <span class="badge bg-secondary">Inactive</span> }
+                                </label>
+                            </div>
+                        }
+                        @if (!allGroups.Any())
+                        {
+                            <p class="text-muted small mb-0">No sync groups available.</p>
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="mt-3">
+        <button type="submit" class="btn btn-primary"><i class="bi bi-save"></i> Save Changes</button>
+        <a asp-action="Index" class="btn btn-outline-secondary ms-2">Cancel</a>
+    </div>
+</form>

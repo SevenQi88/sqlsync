@@ -1,0 +1,159 @@
+@{
+    ViewData["Title"] = "Dashboard";
+    var groups = ViewBag.Groups as IEnumerable<SqlSync.Core.Models.SyncGroup> ?? new List<SqlSync.Core.Models.SyncGroup>();
+    var history = ViewBag.RecentHistory as IEnumerable<SqlSync.Core.Models.SyncHistory> ?? new List<SqlSync.Core.Models.SyncHistory>();
+    var roleStatuses = ViewBag.RoleStatuses as List<SqlSync.Core.DTOs.AgRoleStatus> ?? new List<SqlSync.Core.DTOs.AgRoleStatus>();
+    int mismatchCount = ViewBag.MismatchCount ?? 0;
+}
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h2><i class="bi bi-speedometer2"></i> Dashboard</h2>
+    <form asp-controller="Instances" asp-action="CheckRoles" method="post">
+        @Html.AntiForgeryToken()
+        <button class="btn btn-outline-secondary btn-sm">
+            <i class="bi bi-arrow-clockwise"></i> Re-check AG Roles
+        </button>
+    </form>
+</div>
+
+@if (mismatchCount > 0)
+{
+    <div class="alert alert-danger d-flex align-items-center" role="alert">
+        <i class="bi bi-exclamation-triangle-fill me-2 fs-4 badge-mismatch"></i>
+        <div>
+            <strong>⚠️ @mismatchCount AG Role Mismatch(es) Detected!</strong>
+            A failover may have occurred. Sync is suspended for affected groups.
+            <a asp-controller="Instances" asp-action="Mismatches" class="alert-link ms-2">View Mismatch Log →</a>
+        </div>
+    </div>
+}
+
+<!-- Summary Cards -->
+<div class="row g-3 mb-4">
+    <div class="col-md-3">
+        <div class="card border-0 shadow-sm text-center py-3">
+            <div class="card-body">
+                <div class="display-6 text-primary">@groups.Count()</div>
+                <div class="text-muted">Active Sync Groups</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card border-0 shadow-sm text-center py-3">
+            <div class="card-body">
+                <div class="display-6 text-success">@roleStatuses.Count(r => !r.IsMismatch && !r.IsStandalone)</div>
+                <div class="text-muted">Instances In Sync</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card border-0 shadow-sm text-center py-3">
+            <div class="card-body">
+                <div class="display-6 @(mismatchCount > 0 ? "text-danger" : "text-success")">@mismatchCount</div>
+                <div class="text-muted">Role Mismatches</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card border-0 shadow-sm text-center py-3">
+            <div class="card-body">
+                <div class="display-6 text-info">@history.Count(h => h.Status == "Success")</div>
+                <div class="text-muted">Successful Syncs (recent)</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-4">
+    <!-- AG Role Status -->
+    <div class="col-12">
+        <div class="card shadow-sm">
+            <div class="card-header bg-white fw-bold"><i class="bi bi-shield-check"></i> Instance AG Role Status (Live)</div>
+            <div class="card-body p-0">
+                <table class="table table-sm table-hover mb-0">
+                    <thead class="table-dark"><tr>
+                        <th>Instance</th><th>Configured Role</th><th>Actual AG Role (Live)</th><th>Status</th><th></th>
+                    </tr></thead>
+                    <tbody>
+                    @foreach (var r in roleStatuses)
+                    {
+                        <tr class="@(r.IsMismatch ? "table-danger" : "")">
+                            <td><i class="bi bi-server"></i> @r.InstanceName</td>
+                            <td>@r.ConfiguredRole</td>
+                            <td>@(r.ActualAgRole ?? "—")</td>
+                            <td>
+                                <span class="badge bg-@r.BadgeClass">@r.BadgeText</span>
+                            </td>
+                            <td>
+                                @if (r.IsMismatch)
+                                {
+                                    <form asp-controller="Instances" asp-action="FixRole" asp-route-id="@r.InstanceId" method="post" class="d-inline"
+                                          onsubmit="return confirm('Update configured role to match actual AG role?')">
+                                        @Html.AntiForgeryToken()
+                                        <button class="btn btn-warning btn-sm"><i class="bi bi-wrench"></i> Fix Role</button>
+                                    </form>
+                                }
+                            </td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Sync Groups -->
+    <div class="col-md-6">
+        <div class="card shadow-sm">
+            <div class="card-header bg-white fw-bold"><i class="bi bi-collection"></i> Sync Groups</div>
+            <div class="card-body p-0">
+                <table class="table table-sm table-hover mb-0">
+                    <thead class="table-light"><tr><th>Group</th><th>Primary</th><th>Actions</th></tr></thead>
+                    <tbody>
+                    @foreach (var g in groups)
+                    {
+                        <tr>
+                            <td><strong>@g.GroupName</strong></td>
+                            <td><small>@g.PrimaryInstance?.InstanceName</small></td>
+                            <td>
+                                <form asp-controller="Sync" asp-action="Run" method="post" class="d-inline">
+                                    @Html.AntiForgeryToken()
+                                    <input type="hidden" name="groupId" value="@g.GroupId" />
+                                    <button class="btn btn-primary btn-sm btn-sync-now" data-group-name="@g.GroupName"><i class="bi bi-play"></i> Sync Now</button>
+                                </form>
+                                <a asp-controller="Sync" asp-action="Validate" asp-route-groupId="@g.GroupId" class="btn btn-outline-info btn-sm">
+                                    <i class="bi bi-search"></i> Validate
+                                </a>
+                            </td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Recent History -->
+    <div class="col-md-6">
+        <div class="card shadow-sm">
+            <div class="card-header bg-white fw-bold"><i class="bi bi-clock-history"></i> Recent Sync History</div>
+            <div class="card-body p-0">
+                <table class="table table-sm table-hover mb-0">
+                    <thead class="table-light"><tr><th>Group</th><th>Started</th><th>Status</th></tr></thead>
+                    <tbody>
+                    @foreach (var h in history.Take(10))
+                    {
+                        var cls = h.Status == "Success" ? "success" : h.Status == "Failed" ? "danger" : "warning";
+                        <tr>
+                            <td>@h.GroupName</td>
+                            <td><small>@h.StartedAt.ToString("MM-dd HH:mm")</small></td>
+                            <td><span class="badge bg-@cls">@h.Status</span></td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+            <div class="card-footer"><a asp-controller="History" asp-action="Index" class="btn btn-link btn-sm p-0">View All →</a></div>
+        </div>
+    </div>
+</div>

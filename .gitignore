@@ -1,0 +1,18 @@
+# Build output
+bin/
+obj/
+/SqlSync/publish/
+
+# Editor and personal files
+.vs/
+*.user
+*.suo
+.claude/settings.local.json
+~$*
+
+# Real server names and passwords
+appsettings.Local.json
+appsettings.Production.json
+
+# Contains screenshots of internal servers. SqlSync-User-Manual.md is the shared version.
+/SqlSync-User-Manual.docx

@@ -1,0 +1,60 @@
+@model List<SqlSync.Data.ValidationResult>
+@{ ViewData["Title"] = "Validation Results"; var group = ViewBag.Group as SqlSync.Core.Models.SyncGroup; }
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h2><i class="bi bi-search"></i> Validation — @group?.GroupName</h2>
+    <a asp-controller="Groups" asp-action="Index" class="btn btn-outline-secondary"><i class="bi bi-arrow-left"></i> Back</a>
+</div>
+
+@{
+    var inSync   = Model.Count(r => r.Status == "InSync");
+    var missing  = Model.Count(r => r.Status == "Missing");
+    var differs  = Model.Count(r => r.Status == "Differs");
+    var roleGap  = Model.Count(r => r.Status == "Role granted diffs");
+    var errors   = Model.Count(r => r.Status == "Error");
+
+    // Helper: row css class per status
+    string RowClass(string s) => s switch {
+        "InSync"            => "table-success",
+        "Missing"           => "table-danger",
+        "Differs"           => "table-warning",
+        "Role granted diffs"=> "table-warning",
+        _                   => "table-danger"   // Error
+    };
+
+    // Helper: icon per status
+    string Icon(string s) => s switch {
+        "InSync"            => "bi-check-circle text-success",
+        "Missing"           => "bi-x-circle text-danger",
+        "Differs"           => "bi-arrow-left-right text-warning",
+        "Role granted diffs"=> "bi-shield-exclamation text-warning",
+        _                   => "bi-exclamation-octagon text-danger"
+    };
+}
+<div class="row g-3 mb-3">
+    <div class="col-auto"><div class="card border-success"><div class="card-body py-2 px-3 text-success"><strong>@inSync</strong> In Sync</div></div></div>
+    <div class="col-auto"><div class="card border-danger"><div class="card-body py-2 px-3 text-danger"><strong>@missing</strong> Missing</div></div></div>
+    <div class="col-auto"><div class="card border-warning"><div class="card-body py-2 px-3 text-warning"><strong>@differs</strong> Differs</div></div></div>
+    <div class="col-auto"><div class="card border-warning"><div class="card-body py-2 px-3 text-warning"><strong>@roleGap</strong> Role granted diffs</div></div></div>
+    <div class="col-auto"><div class="card border-secondary"><div class="card-body py-2 px-3 text-secondary"><strong>@errors</strong> Errors</div></div></div>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-body p-0">
+        <table class="table table-sm table-hover mb-0">
+            <thead class="table-dark"><tr><th>Type</th><th>Object Name</th><th>Target Instance</th><th>Status</th><th>Detail</th></tr></thead>
+            <tbody>
+            @foreach (var r in Model.OrderBy(x => x.ObjectType).ThenBy(x => x.Status).ThenBy(x => x.ObjectName))
+            {
+                <tr class="@RowClass(r.Status)">
+                    <td><span class="badge bg-secondary">@r.ObjectType</span></td>
+                    <td>@r.ObjectName</td>
+                    <td>@r.TargetInstance</td>
+                    <td><i class="bi @Icon(r.Status)"></i> @r.Status</td>
+                    <td><small>@r.Detail</small></td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+</div>

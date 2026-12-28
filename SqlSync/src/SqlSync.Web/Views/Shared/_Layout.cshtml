@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@ViewData["Title"] - SqlSync Manager</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" />
+    <style>
+        .sidebar { width: 230px; min-height: 100vh; height: 100vh; position: sticky; top: 0; overflow-y: auto; background: #2c3e50; display: flex; flex-direction: column; }
+        .sidebar .nav-link { color: #bdc3c7; padding: 10px 20px; }
+        .sidebar .nav-link:hover, .sidebar .nav-link.active { color: #fff; background: rgba(255,255,255,.1); }
+        .sidebar .nav-link i { margin-right: 8px; }
+        .sidebar .nav-group { margin: 4px 0; padding: 4px 0; border-left: 4px solid transparent; }
+        .sidebar .nav-group-dashboard { border-left-color: #1abc9c; background: rgba(26,188,156,.08); }
+        .sidebar .nav-group-sync      { border-left-color: #3498db; background: rgba(52,152,219,.08); }
+        .sidebar .nav-group-reports   { border-left-color: #e67e22; background: rgba(230,126,34,.08); }
+        .sidebar .nav-group-admin     { border-left-color: #e74c3c; background: rgba(231,76,60,.08); }
+        .sidebar-brand { color: #fff; font-size: 1.2rem; font-weight: bold; padding: 20px; display: block; }
+        .main-content { flex: 1; padding: 24px; background: #f8f9fa; min-height: 100vh; }
+        .badge-mismatch { animation: blink 1.5s infinite; }
+        @@keyframes blink { 0%,100%{opacity:1} 50%{opacity:.4} }
+    </style>
+</head>
+<body>
+<div class="d-flex">
+    <div class="sidebar">
+        <a class="sidebar-brand" asp-controller="Home" asp-action="Index">
+            <i class="bi bi-database-gear"></i> SqlSync
+        </a>
+        <nav class="nav flex-column flex-grow-1">
+            <div class="nav-group nav-group-dashboard">
+                <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString()=="Home"?"active":"")" asp-controller="Home" asp-action="Index">
+                    <i class="bi bi-speedometer2"></i> Dashboard
+                </a>
+            </div>
+            <div class="nav-group nav-group-sync">
+                <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString()=="Instances"?"active":"")" asp-controller="Instances" asp-action="Index">
+                    <i class="bi bi-server"></i> Instances
+                </a>
+                <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString()=="Groups"?"active":"")" asp-controller="Groups" asp-action="Index">
+                    <i class="bi bi-collection"></i> Sync Groups
+                </a>
+                <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString()=="History"?"active":"")" asp-controller="History" asp-action="Index">
+                    <i class="bi bi-clock-history"></i> Sync History
+                </a>
+            </div>
+            <div class="nav-group nav-group-reports">
+                <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString()=="Reports"?"active":"")" asp-controller="Reports" asp-action="Index">
+                    <i class="bi bi-envelope"></i> Email Reports
+                </a>
+                <a class="nav-link" asp-controller="Instances" asp-action="Mismatches">
+                    <i class="bi bi-exclamation-triangle"></i> Mismatch Log
+                </a>
+                @if (User.IsInRole("SysAdmin"))
+                {
+                    <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString()=="MismatchAlerts"?"active":"")" asp-controller="MismatchAlerts" asp-action="Index">
+                        <i class="bi bi-bell"></i> Mismatch Alerts
+                    </a>
+                }
+            </div>
+            @if (User.IsInRole("SysAdmin"))
+            {
+                <div class="nav-group nav-group-admin">
+                    <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString()=="Users"?"active":"")" asp-controller="Users" asp-action="Index">
+                        <i class="bi bi-people"></i> User Management
+                    </a>
+                </div>
+            }
+        </nav>
+        <div class="p-3 border-top border-secondary">
+            <small class="text-light d-block">
+                <i class="bi bi-person-circle"></i> @User.FindFirst("DisplayName")?.Value
+                <span class="badge bg-secondary">@User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value</span>
+            </small>
+            <div class="mt-1">
+                <a asp-controller="Account" asp-action="ChangePassword" class="text-light small text-decoration-none">Change Password</a>
+                <span class="text-muted mx-1">|</span>
+                <form asp-controller="Account" asp-action="Logout" method="post" class="d-inline">
+                    @Html.AntiForgeryToken()
+                    <button type="submit" class="btn btn-link text-light small p-0 text-decoration-none">Logout</button>
+                </form>
+            </div>
+        </div>
+    </div>
+    <div class="main-content">
+        @if (TempData["Success"] != null)
+        {
+            <div class="alert alert-success alert-dismissible fade show" role="alert">
+                @TempData["Success"]
+                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            </div>
+        }
+        @if (TempData["Error"] != null)
+        {
+            <div class="alert alert-danger alert-dismissible fade show" role="alert">
+                @TempData["Error"]
+                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            </div>
+        }
+        @if (TempData["SyncResult"] != null)
+        {
+            <div class="alert alert-info alert-dismissible fade show" role="alert">
+                @TempData["SyncResult"]
+                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            </div>
+        }
+        @RenderBody()
+    </div>
+</div>
+
+<!-- Sync Status Modal -->
+<div class="modal fade" id="syncStatusModal" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header" id="syncStatusHeader">
+                <h5 class="modal-title" id="syncStatusTitle">
+                    <i class="bi bi-arrow-repeat spin-icon"></i> Running Sync...
+                </h5>
+            </div>
+            <div class="modal-body">
+                <div id="syncRunning" class="text-center py-3">
+                    <div class="spinner-border text-primary mb-3" role="status"></div>
+                    <p class="mb-0">Syncing <strong id="syncGroupName"></strong>...</p>
+                    <small class="text-muted">This may take a moment. Please wait.</small>
+                </div>
+                <div id="syncDone" class="d-none">
+                    <div id="syncResultIcon" class="text-center mb-3" style="font-size:2.5rem"></div>
+                    <p id="syncResultMessage" class="text-center fw-semibold mb-3"></p>
+                    <table id="syncModuleTable" class="table table-sm table-bordered mb-0 d-none">
+                        <thead class="table-light"><tr><th>Module</th><th>Created</th><th>Updated</th><th>Unchanged</th><th>Failed</th><th>Skipped</th></tr></thead>
+                        <tbody id="syncModuleBody"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer d-none" id="syncDoneFooter">
+                <a href="/History" class="btn btn-outline-secondary btn-sm"><i class="bi bi-clock-history"></i> View History</a>
+                <button type="button" class="btn btn-primary btn-sm" data-bs-dismiss="modal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+    .spin-icon { display: inline-block; animation: spin 1s linear infinite; }
+    @@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+</style>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('.btn-sync-now').forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+            e.preventDefault();
+            var form = btn.closest('form');
+            var groupId = form.querySelector('input[name="groupId"]').value;
+            var groupName = btn.getAttribute('data-group-name') || 'Group #' + groupId;
+            var token = form.querySelector('input[name="__RequestVerificationToken"]').value;
+
+            // Show modal
+            var modal = new bootstrap.Modal(document.getElementById('syncStatusModal'));
+            document.getElementById('syncGroupName').textContent = groupName;
+            document.getElementById('syncRunning').classList.remove('d-none');
+            document.getElementById('syncDone').classList.add('d-none');
+            document.getElementById('syncDoneFooter').classList.add('d-none');
+            document.getElementById('syncStatusHeader').className = 'modal-header';
+            document.getElementById('syncStatusTitle').innerHTML = '<i class="bi bi-arrow-repeat spin-icon"></i> Running Sync...';
+            modal.show();
+
+            // Disable all sync buttons
+            document.querySelectorAll('.btn-sync-now').forEach(function (b) { b.disabled = true; });
+
+            fetch(form.action, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'RequestVerificationToken': token
+                },
+                body: 'groupId=' + groupId + '&__RequestVerificationToken=' + encodeURIComponent(token)
+            })
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                document.getElementById('syncRunning').classList.add('d-none');
+                document.getElementById('syncDone').classList.remove('d-none');
+                document.getElementById('syncDoneFooter').classList.remove('d-none');
+
+                var isSuccess = data.status === 'Success';
+                var isPartial = data.status === 'PartialSuccess';
+                var isSkipped = data.skipped;
+
+                // Header color
+                var headerClass = isSuccess ? 'bg-success text-white' : isSkipped ? 'bg-secondary text-white' : isPartial ? 'bg-warning' : 'bg-danger text-white';
+                document.getElementById('syncStatusHeader').className = 'modal-header ' + headerClass;
+
+                // Title
+                var icon = isSuccess ? 'bi-check-circle-fill' : isSkipped ? 'bi-skip-forward-fill' : isPartial ? 'bi-exclamation-triangle-fill' : 'bi-x-circle-fill';
+                var title = isSuccess ? 'Sync Completed' : isSkipped ? 'Sync Skipped' : isPartial ? 'Sync Partial Success' : 'Sync Failed';
+                document.getElementById('syncStatusTitle').innerHTML = '<i class="bi ' + icon + '"></i> ' + title;
+
+                // Result icon
+                var iconEl = document.getElementById('syncResultIcon');
+                iconEl.className = 'text-center mb-3 ' + (isSuccess ? 'text-success' : isSkipped ? 'text-secondary' : isPartial ? 'text-warning' : 'text-danger');
+                iconEl.innerHTML = '<i class="bi ' + icon + '"></i>';
+
+                // Message
+                document.getElementById('syncResultMessage').textContent = data.message;
+
+                // Module breakdown
+                if (data.modules && data.modules.length > 0 && !isSkipped) {
+                    var tbody = document.getElementById('syncModuleBody');
+                    tbody.innerHTML = '';
+                    data.modules.forEach(function (m) {
+                        var row = '<tr class="' + (m.failed > 0 ? 'table-danger' : m.created > 0 || m.updated > 0 ? 'table-success' : '') + '">'
+                            + '<td>' + m.name + '</td>'
+                            + '<td>' + m.created + '</td>'
+                            + '<td>' + m.updated + '</td>'
+                            + '<td>' + (m.unchanged || 0) + '</td>'
+                            + '<td>' + (m.failed > 0 ? '<span class="text-danger fw-bold">' + m.failed + '</span>' : '0') + '</td>'
+                            + '<td>' + m.skipped + '</td></tr>';
+                        tbody.innerHTML += row;
+                    });
+                    document.getElementById('syncModuleTable').classList.remove('d-none');
+                } else {
+                    document.getElementById('syncModuleTable').classList.add('d-none');
+                }
+            })
+            .catch(function (err) {
+                document.getElementById('syncRunning').classList.add('d-none');
+                document.getElementById('syncDone').classList.remove('d-none');
+                document.getElementById('syncDoneFooter').classList.remove('d-none');
+                document.getElementById('syncStatusHeader').className = 'modal-header bg-danger text-white';
+                document.getElementById('syncStatusTitle').innerHTML = '<i class="bi bi-x-circle-fill"></i> Sync Error';
+                document.getElementById('syncResultIcon').className = 'text-center mb-3 text-danger';
+                document.getElementById('syncResultIcon').innerHTML = '<i class="bi bi-x-circle-fill"></i>';
+                document.getElementById('syncResultMessage').textContent = 'Request failed: ' + err.message;
+                document.getElementById('syncModuleTable').classList.add('d-none');
+            })
+            .finally(function () {
+                document.querySelectorAll('.btn-sync-now').forEach(function (b) { b.disabled = false; });
+            });
+        });
+    });
+});
+</script>
+@await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

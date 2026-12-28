@@ -1,0 +1,65 @@
+# SqlSync
+
+SqlSync keeps SQL Server instance-level objects the same across the nodes of an Always On Availability Group. It copies them from a primary instance to one or more secondaries:
+
+- Logins, including password hashes
+- Server role memberships
+- SQL Agent jobs, operators and alerts
+- Linked servers
+
+It also detects when an instance's configured role no longer matches its actual role in the Availability Group, and emails the people you choose.
+
+## Components
+
+| Project | Purpose |
+|---|---|
+| `SqlSync.Web` | Management website (ASP.NET Core MVC, hosted in IIS) |
+| `SqlSync.WorkerService` | Windows Service that runs scheduled syncs, role checks and daily emails |
+| `SqlSync.Core`, `SqlSync.Data`, `SqlSync.SyncEngine` | Shared libraries |
+
+Both programs use one central SQL Server database, `SqlSyncDb`.
+
+## Requirements
+
+- .NET 8 SDK or later to build, and the .NET 8 Hosting Bundle on servers
+- A central SQL Server instance, with Database Mail set up if you want email
+- A SQL login with enough permission on every managed instance (usually `sysadmin`)
+
+## Setup
+
+1. Run the scripts in `SqlSync/db` on the central SQL Server, in number order.
+
+2. Create `SqlSync/src/SqlSync.Web/appsettings.Local.json`:
+
+   ```json
+   {
+     "ConnectionStrings": {
+       "CentralDb": "Server=YOUR_CENTRAL_SQL_SERVER;Database=SqlSyncDb;User Id=YOUR_LOGIN;Password=YOUR_PASSWORD;TrustServerCertificate=True;"
+     },
+     "DefaultAdmin": {
+       "Password": "CHOOSE_A_STRONG_PASSWORD"
+     }
+   }
+   ```
+
+3. Create the same file in `SqlSync/src/SqlSync.WorkerService`, without the `DefaultAdmin` section.
+
+4. Build and start the website:
+
+   ```bash
+   cd SqlSync
+   dotnet build SqlSync.sln
+   dotnet run --project src/SqlSync.Web
+   ```
+
+5. Sign in as `admin` with the password you chose, then change it.
+
+Git ignores `appsettings.Local.json`. Never put real server names or passwords in `appsettings.json`.
+
+The worker starts syncing scheduled groups as soon as it runs, so point it at a test environment first.
+
+## Documentation
+
+- [Full user manual](SqlSync-User-Manual.md): installation, every page and setting, security and troubleshooting
+- [Operator's guide](SqlSync/OPERATORS_GUIDE.md): shorter guide to daily use and updates
+- [Architecture](SqlSync/ARCHITECTURE.md): design, database tables and configuration

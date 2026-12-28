@@ -1,0 +1,88 @@
+@model IEnumerable<SqlSync.Core.Models.MismatchAlertConfig>
+@{ ViewData["Title"] = "Mismatch Alerts"; }
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h2><i class="bi bi-bell"></i> Mismatch Alert Configuration</h2>
+    <a asp-action="Create" class="btn btn-primary"><i class="bi bi-plus-circle"></i> Add Recipient</a>
+</div>
+
+<p class="text-muted">
+    These recipients are notified when an AG Role Mismatch is <strong>detected</strong> or <strong>resolved</strong>.
+    Each row is one independent delivery — add more rows for separate teams or mail profiles.
+    If no row is enabled, mismatch alerts are silently skipped (with a warning logged) so the worker doesn't loop.
+</p>
+
+@if (TempData["Success"] != null)
+{
+    <div class="alert alert-success">@TempData["Success"]</div>
+}
+@if (TempData["Error"] != null)
+{
+    <div class="alert alert-danger">@TempData["Error"]</div>
+}
+
+@if (!Model.Any())
+{
+    <div class="alert alert-warning">
+        <i class="bi bi-exclamation-triangle"></i>
+        No mismatch alert recipients configured. <strong>You will not receive AG mismatch emails</strong> until you add at least one enabled recipient.
+    </div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-bordered table-striped align-middle">
+            <thead class="table-dark">
+                <tr>
+                    <th>Enabled</th>
+                    <th>To</th>
+                    <th>Cc</th>
+                    <th>Mail Profile</th>
+                    <th>Subject Prefix</th>
+                    <th>Description</th>
+                    <th>Updated</th>
+                    <th style="width: 260px;">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+            @foreach (var c in Model)
+            {
+                <tr>
+                    <td>
+                        @if (c.IsEnabled)
+                        { <span class="badge bg-success">On</span> }
+                        else
+                        { <span class="badge bg-secondary">Off</span> }
+                    </td>
+                    <td><small>@c.ToAddresses</small></td>
+                    <td><small>@(c.CcAddresses ?? "—")</small></td>
+                    <td><code>@c.MailProfileName</code></td>
+                    <td><code>@c.EmailSubjectPrefix</code></td>
+                    <td><small>@(c.Description ?? "")</small></td>
+                    <td><small>@c.UpdatedAt.ToLocalTime():yyyy-MM-dd HH:mm</small></td>
+                    <td>
+                        <a asp-action="Edit" asp-route-id="@c.ConfigId" class="btn btn-sm btn-outline-primary">
+                            <i class="bi bi-pencil"></i> Edit
+                        </a>
+                        <form asp-action="TestMail" method="post" class="d-inline">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="id" value="@c.ConfigId" />
+                            <button type="submit" class="btn btn-sm btn-outline-secondary">
+                                <i class="bi bi-send"></i> Test
+                            </button>
+                        </form>
+                        <form asp-action="Delete" method="post" class="d-inline"
+                              onsubmit="return confirm('Delete this mismatch alert recipient?');">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="id" value="@c.ConfigId" />
+                            <button type="submit" class="btn btn-sm btn-outline-danger">
+                                <i class="bi bi-trash"></i>
+                            </button>
+                        </form>
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+}

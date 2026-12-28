@@ -1,0 +1,65 @@
+@model IEnumerable<SqlSync.Core.Models.AppUser>
+@{ ViewData["Title"] = "User Management"; }
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h2><i class="bi bi-people"></i> User Management</h2>
+    <a asp-action="Create" class="btn btn-primary"><i class="bi bi-person-plus"></i> Add User</a>
+</div>
+
+<table class="table table-hover shadow-sm bg-white">
+    <thead class="table-dark">
+        <tr>
+            <th>Username</th>
+            <th>Display Name</th>
+            <th>Role</th>
+            <th>Status</th>
+            <th>Last Login</th>
+            <th>Actions</th>
+        </tr>
+    </thead>
+    <tbody>
+        @foreach (var u in Model)
+        {
+            <tr class="@(!u.IsActive ? "table-secondary" : "")">
+                <td>@u.Username</td>
+                <td>@u.DisplayName</td>
+                <td>
+                    @if (u.Role == "SysAdmin")
+                    {
+                        <span class="badge bg-danger">SysAdmin</span>
+                    }
+                    else
+                    {
+                        <span class="badge bg-info">User</span>
+                    }
+                </td>
+                <td>
+                    @if (u.IsActive)
+                    {
+                        <span class="badge bg-success">Active</span>
+                    }
+                    else
+                    {
+                        <span class="badge bg-secondary">Inactive</span>
+                    }
+                </td>
+                <td>@(u.LastLoginAt?.ToString("yyyy-MM-dd HH:mm") ?? "Never")</td>
+                <td>
+                    <a asp-action="Edit" asp-route-id="@u.UserId" class="btn btn-sm btn-outline-primary" title="Edit">
+                        <i class="bi bi-pencil"></i>
+                    </a>
+                    @if (u.IsActive)
+                    {
+                        <form asp-action="Delete" asp-route-id="@u.UserId" method="post" class="d-inline"
+                              onsubmit="return confirm('Deactivate user @u.Username?');">
+                            @Html.AntiForgeryToken()
+                            <button type="submit" class="btn btn-sm btn-outline-danger" title="Deactivate">
+                                <i class="bi bi-person-x"></i>
+                            </button>
+                        </form>
+                    }
+                </td>
+            </tr>
+        }
+    </tbody>
+</table>

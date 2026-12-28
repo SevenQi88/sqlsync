@@ -1,0 +1,25 @@
+@model SqlSync.Core.Models.EmailReportConfiguration
+@{ ViewData["Title"] = "Email Report Config"; }
+
+<h2><i class="bi bi-envelope-gear"></i> Email Report Config — @ViewBag.GroupName</h2>
+<div class="card shadow-sm mt-3" style="max-width:680px">
+    <div class="card-body">
+        <form asp-action="Edit" method="post">
+            @Html.AntiForgeryToken()
+            <input asp-for="ReportConfigId" type="hidden" />
+            <input asp-for="GroupId" type="hidden" />
+            <div class="mb-3"><label class="form-label fw-bold">To Addresses (semicolon separated)</label><input asp-for="ToAddresses" class="form-control" placeholder="admin@company.com;dba@company.com" /></div>
+            <div class="mb-3"><label class="form-label fw-bold">CC Addresses</label><input asp-for="CcAddresses" class="form-control" /></div>
+            <div class="mb-3"><label class="form-label fw-bold">DB Mail Profile</label><input asp-for="MailProfileName" class="form-control" /></div>
+            <div class="mb-3"><label class="form-label fw-bold">Subject Prefix</label><input asp-for="EmailSubjectPrefix" class="form-control" /></div>
+            <div class="mb-3"><label class="form-label fw-bold">Daily Summary Time (HH:mm)</label><input asp-for="DailySummaryTime" class="form-control" type="time" /></div>
+            <hr />
+            <div class="form-check mb-2"><input asp-for="IsEnabled" class="form-check-input" type="checkbox" /><label class="form-check-label" asp-for="IsEnabled">Enable Email Reports</label></div>
+            <div class="form-check mb-2"><input asp-for="SendAfterEachSync" class="form-check-input" type="checkbox" /><label class="form-check-label" asp-for="SendAfterEachSync">Send After Each Sync</label></div>
+            <div class="form-check mb-2"><input asp-for="SendOnFailureOnly" class="form-check-input" type="checkbox" /><label class="form-check-label" asp-for="SendOnFailureOnly">On Failure / Warning Only</label></div>
+            <div class="form-check mb-3"><input asp-for="SendDailySummary" class="form-check-input" type="checkbox" /><label class="form-check-label" asp-for="SendDailySummary">Send Daily Summary</label></div>
+            <button type="submit" class="btn btn-primary"><i class="bi bi-save"></i> Save</button>
+            <a asp-action="Index" class="btn btn-outline-secondary ms-2">Cancel</a>
+        </form>
+    </div>
+</div>

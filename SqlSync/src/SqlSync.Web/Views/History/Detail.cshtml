@@ -1,0 +1,46 @@
+@model SqlSync.Core.Models.SyncHistory
+@{ ViewData["Title"] = "Sync Detail"; var details = ViewBag.Details as IEnumerable<SqlSync.Core.Models.SyncHistoryDetail> ?? new List<SqlSync.Core.Models.SyncHistoryDetail>(); }
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h2><i class="bi bi-info-circle"></i> Sync Detail #@Model.HistoryId</h2>
+    <div>
+        <form asp-controller="Reports" asp-action="Send" method="post" class="d-inline">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="groupId" value="@Model.GroupId" />
+            <button class="btn btn-outline-primary btn-sm"><i class="bi bi-envelope"></i> Send Report</button>
+        </form>
+        <a asp-action="Index" class="btn btn-outline-secondary btn-sm ms-1"><i class="bi bi-arrow-left"></i> Back</a>
+    </div>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-auto"><div class="card"><div class="card-body py-2 px-3"><small class="text-muted d-block">Group</small><strong>@Model.GroupName</strong></div></div></div>
+    <div class="col-auto"><div class="card"><div class="card-body py-2 px-3"><small class="text-muted d-block">Status</small><span class="badge @(Model.Status=="Success"?"bg-success":"bg-danger")">@Model.Status</span></div></div></div>
+    <div class="col-auto"><div class="card"><div class="card-body py-2 px-3"><small class="text-muted d-block">Started</small>@Model.StartedAt.ToString("yyyy-MM-dd HH:mm:ss")</div></div></div>
+    <div class="col-auto"><div class="card"><div class="card-body py-2 px-3"><small class="text-muted d-block">Completed</small>@(Model.CompletedAt?.ToString("HH:mm:ss") ?? "—")</div></div></div>
+</div>
+
+@if (!string.IsNullOrEmpty(Model.Summary))
+{ <div class="alert alert-info">@Model.Summary</div> }
+@if (!string.IsNullOrEmpty(Model.ErrorMessage))
+{ <div class="alert alert-danger">@Model.ErrorMessage</div> }
+
+<div class="card shadow-sm">
+    <div class="card-body p-0">
+        <table class="table table-sm mb-0">
+            <thead class="table-dark"><tr><th>Target</th><th>Type</th><th>Object</th><th>Action</th><th>Message</th></tr></thead>
+            <tbody>
+            @foreach (var d in details)
+            {
+                <tr class="@(d.Action=="Failed"?"table-danger":"")">
+                    <td>@d.TargetInstanceName</td>
+                    <td><span class="badge bg-secondary">@d.ObjectType</span></td>
+                    <td>@d.ObjectName</td>
+                    <td>@d.Action</td>
+                    <td><small>@d.Message</small></td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+</div>
