@@ -21,7 +21,7 @@ Both programs use one central SQL Server database, `SqlSyncDb`.
 
 ## Requirements
 
-- .NET 8 SDK or later to build, and the .NET 8 Hosting Bundle on servers
+- .NET 10 SDK or later to build, and the .NET 10 Hosting Bundle on servers
 - A central SQL Server instance, with Database Mail set up if you want email
 - A SQL login with enough permission on every managed instance (usually `sysadmin`)
 

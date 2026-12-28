@@ -33,7 +33,7 @@ Both share a central state database called `SqlSyncDb`.
 
 | Requirement | Details |
 |---|---|
-| .NET 8 Hosting Bundle | Install on **both** the IIS server and the worker host |
+| .NET 10 Hosting Bundle | Install on **both** the IIS server and the worker host |
 | SQL Server (central) | Where `SqlSyncDb` lives; needs Database Mail configured for email reports |
 | Network | Both processes must be able to reach the central DB and every managed SQL instance |
 | Permissions | The SQL login used in connection strings must be `sysadmin` (or equivalent) on every managed instance |
@@ -390,7 +390,7 @@ sc.exe start  SqlSyncWorker
 
 ### First-time IIS configuration
 
-1. Install the **.NET 8 ASP.NET Core Hosting Bundle** on the IIS server. Run `iisreset` after.
+1. Install the **.NET 10 ASP.NET Core Hosting Bundle** on the IIS server. Run `iisreset` after.
 2. Create a new App Pool: **No Managed Code**, **Integrated** pipeline, identity = `ApplicationPoolIdentity` (or a domain account if you use Windows auth in any connection strings).
 3. Create a Site or Application pointing to the deployed folder, bound to your hostname/port.
 4. Grant the app pool identity **Read** on the site folder and **Modify** on `C:\SqlSync\keys` (the DataProtection key ring path — auto-created).
@@ -413,7 +413,7 @@ If running under a domain account, set it via Services.msc → SqlSyncWorker →
 
 | Symptom | Where to look / how to fix |
 |---|---|
-| **"This page can't be reached"** when browsing the site | IIS App Pool not started, or .NET 8 Hosting Bundle missing. Check Event Viewer → Application for ANCM errors. |
+| **"This page can't be reached"** when browsing the site | IIS App Pool not started, or .NET 10 Hosting Bundle missing. Check Event Viewer → Application for ANCM errors. |
 | **HTTP 500.30 / 500.31** on startup | App is crashing on startup. Temporarily set `stdoutLogEnabled="true"` in `web.config`, hit the site, then read `logs\stdout*.log` in the site folder. Common cause: invalid connection string in `appsettings.Local.json`. |
 | **Login fails with valid password** | Default admin may have been changed. Confirm in `AppUsers` directly. If you've lost SysAdmin access, rename the existing `admin` row in `AppUsers`, set `DefaultAdmin:Password` in the web app's `appsettings.Local.json` and restart the web app. It creates a new `admin` account with that password. |
 | **Sync runs come back as `Skipped`** | Pre-sync guard: the primary's configured `Role` is no longer `Primary`. Check **Mismatch Log** and update the instance's role. |

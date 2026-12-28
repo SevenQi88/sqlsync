@@ -7,7 +7,7 @@
 
 ## 1. Overview
 
-**SqlSync** is a .NET 8 solution that synchronizes SQL Server *instance-level* objects (logins, server roles, SQL Agent jobs, operators, alerts, linked servers) from a single **Primary** SQL Server instance to one or more **Secondary** instances participating in the same logical group — typically the nodes of an **AlwaysOn Availability Group (AG)**.
+**SqlSync** is a .NET 10 solution that synchronizes SQL Server *instance-level* objects (logins, server roles, SQL Agent jobs, operators, alerts, linked servers) from a single **Primary** SQL Server instance to one or more **Secondary** instances participating in the same logical group — typically the nodes of an **AlwaysOn Availability Group (AG)**.
 
 The system has two runtime components plus a shared central database:
 
@@ -82,10 +82,10 @@ graph TD
 
 | Layer | Technology |
 |---|---|
-| Runtime | .NET 8 (LTS) |
-| Web framework | ASP.NET Core 8 MVC, Razor views |
-| Hosting (web) | IIS via ANCM v2 (in-process); requires the **ASP.NET Core 8 Hosting Bundle** on the server |
-| Hosting (worker) | `Microsoft.Extensions.Hosting.WindowsServices` 8.0.1 |
+| Runtime | .NET 10 (LTS) |
+| Web framework | ASP.NET Core 10 MVC, Razor views |
+| Hosting (web) | IIS via ANCM v2 (in-process); requires the **ASP.NET Core 10 Hosting Bundle** on the server |
+| Hosting (worker) | `Microsoft.Extensions.Hosting.WindowsServices` 10.0.16 |
 | Data access | [Dapper](https://github.com/DapperLib/Dapper) on `Microsoft.Data.SqlClient` |
 | Auth | Cookie authentication (`Microsoft.AspNetCore.Authentication.Cookies`), bcrypt password hashing (`BCrypt.Net-Next`), DataProtection keys persisted to file system |
 | Logging | Built-in .NET logging (`Microsoft.Extensions.Logging`): console and Windows Event Log |
@@ -592,7 +592,7 @@ The standard ASP.NET Core variables apply:
 ```mermaid
 graph TB
     subgraph LAN["Internal LAN"]
-        IIS[Windows Server + IIS<br/>SqlSync.Web<br/>ASP.NET Core 8 Hosting Bundle]:::tier
+        IIS[Windows Server + IIS<br/>SqlSync.Web<br/>ASP.NET Core 10 Hosting Bundle]:::tier
         WkrHost[Windows Server<br/>SqlSync.WorkerService<br/>as Windows Service]:::tier
         Central[(Central SQL Server<br/>SqlSyncDb database<br/>Database Mail)]:::db
 
@@ -623,7 +623,7 @@ graph TB
 
 `dotnet publish` outputs:
 
-- `SqlSync\publish\` — Web app (42 files): everything at the root + `wwwroot\`.
+- `SqlSync\publish\` — Web app (38 files): everything at the root + `wwwroot\`.
 - `SqlSync\publish\worker\` — Worker (67 files): everything inside.
 
 Web → IIS site folder (e.g. `C:\inetpub\SqlSync.Web\`). App pool: **No Managed Code**, Integrated pipeline. The pool identity needs read on the site folder and write to `DataProtection:KeyPath`.

@@ -1,7 +1,7 @@
 # SqlSync User Manual
 
 - **Version:** 1.2
-- **Platform:** ASP.NET Core 8 / SQL Server Always On Availability Groups
+- **Platform:** ASP.NET Core 10 / SQL Server Always On Availability Groups
 - **Audience:** Database Administrators, System Administrators
 
 ## Table of Contents
@@ -70,7 +70,7 @@ flowchart TD
 
 ### What is SqlSync?
 
-SqlSync is an ASP.NET Core 8 web application and Windows Service combination that automates the synchronization of SQL Server instance-level objects across Always On Availability Group (AG) nodes. It provides a central management portal where administrators can register SQL Server instances, define sync groups, validate differences between nodes, trigger or schedule syncs, and receive email reports on sync activity.
+SqlSync is an ASP.NET Core 10 web application and Windows Service combination that automates the synchronization of SQL Server instance-level objects across Always On Availability Group (AG) nodes. It provides a central management portal where administrators can register SQL Server instances, define sync groups, validate differences between nodes, trigger or schedule syncs, and receive email reports on sync activity.
 
 ### Why is it Needed?
 
@@ -123,7 +123,7 @@ SqlSync solves this by treating the primary replica as the source of truth and c
 
 | Component | Requirement |
 |---|---|
-| .NET Runtime | .NET 8.0 (ASP.NET Core Runtime for Web; .NET Runtime for Worker Service) |
+| .NET Runtime | .NET 10.0 (ASP.NET Core Runtime for Web; .NET Runtime for Worker Service) |
 | OS | Windows Server 2016 or later |
 | Web Server | IIS 10+ with ASP.NET Core Module, or Kestrel (self-hosted) |
 | Memory | 512 MB minimum; 1 GB recommended |
@@ -258,17 +258,17 @@ This section covers the end-to-end procedure to deploy both `SqlSync.Web` and `S
 
 #### 3.6.1 Prerequisites on Windows Server 2022
 
-**Install .NET 8.0**
+**Install .NET 10.0**
 
 Download and install the **ASP.NET Core Hosting Bundle** (which includes both the ASP.NET Core Runtime and the .NET Runtime, plus the IIS integration module) from the official .NET download page. This single installer covers both projects.
 
-- Runtime required: .NET 8.0
+- Runtime required: .NET 10.0
 - Hosting Bundle is required for IIS; the standalone .NET Runtime is sufficient if running the Worker Service only
 
 After installation, confirm with:
 
 ```bat
-dotnet --version
+dotnet --list-runtimes
 ```
 
 **Install IIS (for SqlSync.Web)**
@@ -311,7 +311,7 @@ dotnet publish SqlSync\src\SqlSync.WorkerService\SqlSync.WorkerService.csproj ^
   -o .\publish\SqlSync.WorkerService
 ```
 
-> **Self-contained vs framework-dependent:** The commands above produce framework-dependent deployments (smaller output, requires .NET 8 installed on the server). If you prefer a single self-contained executable with no runtime dependency, add `--self-contained true` and remove the need to pre-install .NET on the server.
+> **Self-contained vs framework-dependent:** The commands above produce framework-dependent deployments (smaller output, requires .NET 10 installed on the server). If you prefer a single self-contained executable with no runtime dependency, add `--self-contained true` and remove the need to pre-install .NET on the server.
 
 #### 3.6.3 Copy Files to the Server
 
@@ -544,7 +544,7 @@ After completing all steps, verify the following:
 
 | Check | How to Verify |
 |---|---|
-| .NET 8 runtime installed | `dotnet --version` — should return `8.x.x` |
+| .NET 10 runtime installed | `dotnet --list-runtimes` — should list `Microsoft.AspNetCore.App 10.0.x` |
 | IIS ASP.NET Core Module registered | `appcmd list module AspNetCoreModuleV2` returns an entry |
 | Web portal accessible | Browse to `http://your-server/` — Dashboard loads |
 | No IIS 502/500 error | If error, check `C:\Apps\SqlSync.Web\logs\stdout_*.log` |
@@ -727,7 +727,7 @@ Click **Configure** on any group to open the detailed sync settings. See [Sectio
 
 **Navigation:** Sync Groups list > **Validate** button next to a group.
 
-**URL pattern:** `/sync/validate/{groupId}`
+**URL pattern:** `/Sync/Validate?groupId={groupId}`
 
 ```text
 +--------------------------------------------------+
@@ -1327,7 +1327,7 @@ The AG role check interval is configured separately from the sync interval:
 
 ```bat
 cd SqlSync.WorkerService
-dotnet add package Microsoft.Extensions.Hosting.WindowsServices --version 8.0.1
+dotnet add package Microsoft.Extensions.Hosting.WindowsServices --version 10.0.16
 dotnet restore
 dotnet build
 ```

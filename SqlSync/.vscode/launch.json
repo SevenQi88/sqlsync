@@ -9,7 +9,7 @@
             "type": "coreclr",
             "request": "launch",
             "preLaunchTask": "build",
-            "program": "${workspaceFolder}/src/SqlSync.Web/bin/Debug/net8.0/SqlSync.Web.dll",
+            "program": "${workspaceFolder}/src/SqlSync.Web/bin/Debug/net10.0/SqlSync.Web.dll",
             "args": [],
             "cwd": "${workspaceFolder}/src/SqlSync.Web",
             "stopAtEntry": false,
