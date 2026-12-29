@@ -11,6 +11,7 @@ SqlSync automatically synchronizes SQL Server **instance-level** objects from a 
 
 - **Logins** (SQL and Windows, including password hashes)
 - **Server Role** memberships, and server permissions given directly to logins and roles
+- **Custom messages, Database Mail and SQL Agent proxies**, as one group (without passwords)
 - **SQL Agent Operators**
 - **SQL Agent Alerts** + notifications
 - **SQL Agent Jobs** with steps and schedules
@@ -150,6 +151,7 @@ After creating, click **Edit** → scroll to **Sync Configuration**:
 |---|---|
 | Sync Logins | Push logins (with password hashes) from primary to all secondaries |
 | Sync Server Roles and Permissions | Push server role memberships, and server permissions granted or denied directly to logins and user-defined roles. Permissions that only a secondary has are kept. |
+| Custom Messages, Database Mail and Proxies | Pushes all three together. If one object fails, none are copied. Existing mail accounts, profiles and proxies are not changed. Enter passwords by hand where the history says PASSWORD NEEDED. |
 | Sync Operators | Push `msdb.dbo.sysoperators` rows |
 | Sync Alerts | Push `msdb.dbo.sysalerts` + their notifications |
 | Sync Jobs | Push SQL Agent jobs, including steps, schedules and notifications. Jobs are always **disabled** on secondaries. A job is dropped & recreated only when its definition differs. |
@@ -164,7 +166,7 @@ On the **Sync Groups** list, click the **Sync** (▶) button next to a group. Th
 
 ### Validate
 
-The **Validate** button on a group compares logins, server roles, direct permissions, jobs, operators and linked servers on the primary with every secondary and reports the differences. It skips excluded logins and jobs, and flags jobs that are enabled on a secondary. Read-only — nothing is modified.
+The **Validate** button on a group compares logins, server roles, direct permissions, messages, Database Mail, proxies, jobs, alerts, operators and linked servers on the primary with every secondary and reports the differences. It skips excluded logins and jobs, and flags jobs that are enabled on a secondary. It also warns about missing certificates and different server settings, which SqlSync never copies. Read-only — nothing is modified.
 
 ---
 

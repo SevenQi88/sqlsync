@@ -9,6 +9,7 @@ public class SyncConfiguration
     public bool SyncOperators { get; set; } = true;
     public bool SyncAlerts { get; set; } = true;
     public bool SyncJobs { get; set; } = true;
+    // Also covers custom messages and SQL Agent proxies, which are copied together with Database Mail.
     public bool SyncDatabaseMail { get; set; } = true;
     public bool SyncLinkedServers { get; set; } = true;
     public string ScheduleType { get; set; } = "WindowsService";

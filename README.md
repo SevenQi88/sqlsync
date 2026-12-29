@@ -5,6 +5,7 @@ SqlSync keeps SQL Server instance-level objects the same across the nodes of an 
 - Logins, including password hashes
 - Server role memberships, and server permissions given directly to logins and roles
 - SQL Agent jobs, operators and alerts
+- Custom messages, Database Mail and SQL Agent proxies, copied together or not at all (without passwords)
 - Linked servers
 
 SQL Agent jobs are always kept disabled on secondaries, so a job never runs on two servers at once. After a failover, you enable the jobs you need on the new primary. See [Always On Failover Handling](SqlSync-User-Manual.md#7-always-on-failover-handling) before you change the sync direction.

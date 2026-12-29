@@ -216,6 +216,7 @@ public class SyncOrchestrator
             modules.Add(new ServerRoleSyncModule(_loggerFactory.CreateLogger<ServerRoleSyncModule>()));
             modules.Add(new PermissionSyncModule(_loggerFactory.CreateLogger<PermissionSyncModule>()));
         }
+        if (config.SyncDatabaseMail) modules.Add(new SupportObjectSyncModule(_loggerFactory.CreateLogger<SupportObjectSyncModule>()));
         if (config.SyncOperators) modules.Add(new OperatorSyncModule(_loggerFactory.CreateLogger<OperatorSyncModule>()));
         if (config.SyncAlerts) modules.Add(new AlertSyncModule(_loggerFactory.CreateLogger<AlertSyncModule>()));
         if (config.SyncJobs) modules.Add(new JobSyncModule(_loggerFactory.CreateLogger<JobSyncModule>()));

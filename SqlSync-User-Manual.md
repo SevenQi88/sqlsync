@@ -41,7 +41,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    P["Primary replica"] --> L["1. Logins"] --> R["2. Server roles"] --> O["3. Operators"] --> A["4. Alerts"] --> J["5. SQL Agent jobs"] --> K["6. Linked servers"] --> S["Secondary replicas"]
+    P["Primary replica"] --> L["1. Logins"] --> R["2. Server roles"] --> M["3. Messages, mail and proxies"] --> O["4. Operators"] --> A["5. Alerts"] --> J["6. SQL Agent jobs"] --> K["7. Linked servers"] --> S["Secondary replicas"]
 ```
 
 **Figure 3: SqlSync validation (diff) workflow**
@@ -93,6 +93,7 @@ SqlSync solves this by treating the primary replica as the source of truth and c
 - Discovers and tracks registered SQL Server instances and their current AG roles
 - Synchronizes Logins (with SID preservation and hashed password transfer)
 - Synchronizes Server Role memberships and server permissions given directly to logins and roles
+- Synchronizes custom messages, Database Mail and SQL Agent proxies as one group
 - Synchronizes SQL Agent Operators and Alerts
 - Synchronizes SQL Agent Jobs (created disabled on secondaries)
 - Synchronizes Linked Server definitions (without password-based login mappings)
@@ -105,7 +106,7 @@ SqlSync solves this by treating the primary replica as the source of truth and c
 - SqlSync does **not** replicate database-level objects (tables, stored procedures, users, etc.) — use AG database replication for that
 - SqlSync does **not** manage AG group configuration itself
 - SqlSync does **not** perform automatic failover or DNS/listener changes
-- SqlSync does **not** sync Database Mail configuration
+- SqlSync does **not** copy the passwords of Database Mail accounts and SQL Agent proxies — SQL Server does not expose them
 - SqlSync does **not** sync linked server password-based login mappings — SQL Server does not expose these credentials. New linked servers get a self-mapping login only
 - SqlSync does **not** store or transmit login passwords in plaintext — only hashed credentials are used
 
@@ -752,7 +753,7 @@ Click **Configure** on any group to open the detailed sync settings. See [Sectio
 +--------------------------------------------------+
 ```
 
-Each section shows the object type, which secondary is missing it, and the object name. Linked server validation reports three statuses: **Missing** (exists on primary but not secondary), **Differs** (exists on both but configuration does not match), and **InSync** (matches). No write operations are performed. Use this page to audit the state of your secondaries at any time.
+Each section shows the object type, which secondary is missing it, and the object name. Linked server validation reports three statuses: **Missing** (exists on primary but not secondary), **Differs** (exists on both but configuration does not match), and **InSync** (matches). The page also shows custom messages, alerts, proxies and Database Mail. As a warning only, it lists certificates that are missing on the secondary and server settings (sp_configure) that differ. SqlSync never copies those two. No write operations are performed. Use this page to audit the state of your secondaries at any time.
 
 ### 5.5 Sync Now (Manual Sync)
 
@@ -760,7 +761,7 @@ Each section shows the object type, which secondary is missing it, and the objec
 
 **How to use:** On the Sync Groups list or the Dashboard, click the **Sync Now** button next to a group. The sync runs asynchronously. Refresh the Sync History page to see results.
 
-> **Note:** Manual syncs run the same full sync pipeline as scheduled syncs — all enabled object types are processed in order: Logins, Server Roles, Operators, Alerts, Jobs, Linked Servers.
+> **Note:** Manual syncs run the same full sync pipeline as scheduled syncs — all enabled object types are processed in order: Logins, Server Roles, Custom Messages with Database Mail and Proxies, Operators, Alerts, Jobs, Linked Servers.
 
 ### 5.6 Sync History
 
@@ -778,7 +779,7 @@ Click **Details** on any row to see item-level results:
 
 | Column | Description |
 |---|---|
-| Object Type | Login / ServerRole / Permission / Operator / Alert / Job / LinkedServer |
+| Object Type | Login / ServerRole / Permission / SupportObjects (messages, Database Mail, proxies) / Operator / Alert / Job / LinkedServer |
 | Object Name | The specific object that was processed |
 | Target Instance | Which secondary was the target |
 | Action | Created / Updated / Skipped / Failed |
@@ -834,7 +835,8 @@ Access via **Sync Groups > Configure**.
 | `SyncLogins` | Boolean | `true` | Synchronize SQL and Windows logins, including SIDs and hashed passwords |
 | `SyncServerRoles` | Boolean | `true` | Synchronize user-defined server roles, role membership and direct server permissions |
 | `SyncOperators` | Boolean | `true` | Synchronize SQL Agent Operators |
-| `SyncAlerts` | Boolean | `true` | Synchronize SQL Agent Alerts |
+| `SyncDatabaseMail` | Boolean | `true` | Synchronize custom messages, Database Mail, and SQL Agent proxies with their credentials, all or none |
+| `SyncAlerts` | Boolean | `true` | Synchronize SQL Agent Alerts, including performance and WMI alerts |
 | `SyncJobs` | Boolean | `true` | Synchronize SQL Agent Jobs (created disabled on secondaries) |
 | `SyncLinkedServers` | Boolean | `true` | Synchronize Linked Server definitions from primary to secondary. Password-based login mappings cannot be transferred (SQL Server does not expose them). A linked server is dropped and re-created on the secondary only when its connection definition differs from the primary; any manual login mappings on it are then lost. |
 | `IntervalMinutes` | Integer | `60` | How often the Worker Service runs scheduled syncs for this group |
@@ -1154,9 +1156,20 @@ Built-in server roles (`sysadmin`, `dbcreator`, etc.) are not created, but their
 
 **Not copied:** Permissions of public, sa, the automatically excluded logins and the logins in ExcludeLoginList. If the login, role or endpoint does not exist on the secondary, the permission is reported as Skipped. If the primary denies a permission that the secondary has WITH GRANT OPTION, it is reported as Failed. Revoke it on the secondary with CASCADE, then sync again.
 
+### Custom Messages, Database Mail and Proxies
+
+Alerts and jobs depend on these objects, so SqlSync copies them as one group before the alerts and jobs. The group has one switch and one transaction: either everything in it is copied, or nothing is. If one object fails, the sync history names it, and the group is tried again on the next run.
+
+- **Custom messages:** Messages above 50000, in every language, with their severity and event log setting. Existing messages are changed to match the primary.
+- **Database Mail:** Missing accounts and profiles are added. Existing ones are not changed, because sender names often differ between servers. The default profile of the secondary is kept.
+- **Proxies:** Missing SQL Agent proxies are added, with the credential they use. Existing ones are not changed.
+- **Passwords:** SQL Server does not expose them, so they are not copied. Enter each one on the secondary where the sync history says PASSWORD NEEDED.
+
 ### Operator and Alert Sync
 
 SQL Agent Operators and Alerts are read from `msdb.dbo.sysoperators` and `msdb.dbo.sysalerts` on the primary and recreated on each secondary using `sp_add_operator` and `sp_add_alert`. Existing objects with the same name are updated using `sp_update_operator` / `sp_update_alert`.
+
+Performance and WMI alerts contain the instance name, which is changed to the name of the secondary instance. If an alert starts a job that is not on the secondary yet, the link is added by the next sync. WMI alerts can be created only while SQL Server Agent is running on the secondary.
 
 ### Job Sync
 
@@ -1192,10 +1205,11 @@ The sync pipeline always runs in this fixed order to respect dependencies:
 ```text
 1. Logins          (must exist before jobs can reference them as owners)
 2. Server Roles    (roles, their members, then direct permissions)
-3. Operators       (referenced by alerts)
-4. Alerts          (reference operators)
-5. SQL Agent Jobs  (reference logins as owners)
-6. Linked Servers  (independent; runs last)
+3. Messages, Mail, Proxies  (needed by alerts and jobs; all or none)
+4. Operators       (referenced by alerts)
+5. Alerts          (reference operators and messages)
+6. SQL Agent Jobs  (reference logins as owners, and proxies)
+7. Linked Servers  (independent; runs last)
 ```
 
 ## 12. Windows Service Reference
@@ -1425,7 +1439,7 @@ Both programs also read an optional `appsettings.Local.json` in the same folder,
 | **Instance-level Object** | A SQL Server object that exists at the server (instance) level, not within a specific database — includes logins, server roles, SQL Agent jobs, operators, and alerts. These are NOT replicated by Always On AGs |
 | **SID** | Security Identifier — a unique binary value assigned to each SQL Server login. Matching SIDs between the primary and secondary logins prevents orphaned database users after failover |
 | **Sync Group** | A SqlSync configuration record that links one primary instance to one or more secondary instances and defines what to sync and how often |
-| **Sync Module** | One of the six components within the SqlSync sync engine, each responsible for a specific object type: Logins, Server Roles (with permissions), Operators, Alerts, Jobs, and Linked Servers |
+| **Sync Module** | One of the components within the SqlSync sync engine, each responsible for a specific object type: Logins, Server Roles (with permissions), Custom Messages with Database Mail and Proxies, Operators, Alerts, Jobs, and Linked Servers |
 | **Role Mismatch** | A condition where the `Role` stored in SqlSync's `SqlInstances` table (`Primary`/`Secondary`) does not match the live role reported by `sys.dm_hadr_availability_replica_states` on that instance — typically caused by an AG failover |
 | **Database Mail** | A SQL Server feature (`sp_send_dbmail`) that enables sending email from within SQL Server using an SMTP server, required by SqlSync for all email reporting and alerting features |
 | **Orphaned User** | A database user whose SID does not match any server login — this commonly occurs after failover if login SIDs are not preserved, causing application authentication failures |
@@ -1456,7 +1470,7 @@ You can use SqlSync this way to:
 The old server is the source, and SqlSync only reads from it. All changes are made on the new server. Try the migration on a test server first.
 
 1. Restore the databases on the new server. A login cannot be created if its default database is missing there.
-2. Create any SQL Agent proxies that the jobs use, with their credentials. A job whose proxy is missing is reported as **Failed**.
+2. Check that the Windows accounts of the SQL Agent proxies can be used on the new server. If one cannot, for example a local account of the old server, create that proxy on the new server first. Otherwise its whole group is reported as **Failed**.
 3. Under **Instances**, add the old server as `Primary` and the new server as `Secondary`. Then create a sync group for them. It will not sync until you click **Sync Now**.
 4. Click **Validate** and review the differences. Nothing is changed.
 5. Click **Sync Now**, then open the run in **Sync History**. Fix anything marked **Failed** and sync again. You can repeat this as often as you need.
@@ -1479,10 +1493,9 @@ SqlSync does not copy these items:
 
 - Databases and their data
 - Linked server passwords. Also test every linked server that uses the `SQLNCLI` provider. SQL Server 2022 no longer includes it, so you may need to use `MSOLEDBSQL` instead
-- Credentials, SQL Agent proxies and Database Mail
-- Server settings (`sp_configure`), server triggers and certificates, including the certificates for encrypted (TDE) databases
+- Passwords of Database Mail accounts and SQL Agent proxies. The sync history marks each one PASSWORD NEEDED. Other credentials are not copied
+- Server settings (`sp_configure`), server triggers and certificates, including the certificates for encrypted (TDE) databases. Validate shows settings that differ and certificates that are missing
 - Permissions granted to the `public` role
-- SQL Server performance and WMI alerts
 - SSIS packages, and files or folders that the jobs use
 
 ---

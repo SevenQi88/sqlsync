@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Dapper;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
@@ -28,10 +29,20 @@ public class AlertSyncModule : ISyncModule
             var secondaryOperators = (await secConn.QueryAsync<string>("SELECT name FROM msdb.dbo.sysoperators"))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+            var secondaryJobs = (await secConn.QueryAsync<string>("SELECT name FROM msdb.dbo.sysjobs"))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var secondaryService = await secConn.ExecuteScalarAsync<string>("SELECT @@SERVICENAME") ?? DefaultInstance;
+
             foreach (var alert in primaryAlerts)
             {
                 try
                 {
+                    AdaptToInstance(alert, secondaryService);
+
+                    // Jobs are synced after alerts, so the job may only be there on the next run.
+                    var missingJob = alert.JobName != null && !secondaryJobs.Contains(alert.JobName) ? alert.JobName : null;
+                    if (missingJob != null) alert.JobName = null;
+
                     if (!secondaryAlerts.TryGetValue(alert.Name, out var secAlert))
                     {
                         await secConn.ExecuteAsync(@"
@@ -43,13 +54,20 @@ public class AlertSyncModule : ISyncModule
                                 @delay_between_responses = @DelayBetweenResponses,
                                 @notification_message = @NotificationMessage,
                                 @include_event_description_in = @IncludeEventDescription,
-                                @database_name = @DatabaseName",
+                                @database_name = @DatabaseName,
+                                @event_description_keyword = @EventKeyword,
+                                @performance_condition = @PerformanceCondition,
+                                @wmi_namespace = @WmiNamespace,
+                                @wmi_query = @WmiQuery,
+                                @job_name = @JobName",
                             new { alert.Name, alert.MessageId, alert.Severity, alert.Enabled, alert.DelayBetweenResponses,
-                                  alert.NotificationMessage, alert.IncludeEventDescription, alert.DatabaseName });
+                                  alert.NotificationMessage, alert.IncludeEventDescription, alert.DatabaseName,
+                                  alert.EventKeyword, alert.PerformanceCondition, alert.WmiNamespace, alert.WmiQuery, alert.JobName });
 
                         var added = await AddMissingNotificationsAsync(secConn, alert, new List<string>(), secondaryOperators);
                         result.ObjectsCreated++;
-                        result.Log("Created", alert.Name, $"Created alert: {alert.Name}" + (added.Count > 0 ? $" (notifies {string.Join(", ", added)})" : ""));
+                        result.Log("Created", alert.Name, $"Created alert: {alert.Name}" + (added.Count > 0 ? $" (notifies {string.Join(", ", added)})" : "")
+                            + (missingJob != null ? $". It does not start job [{missingJob}] yet, because the job is not on the secondary. Sync again after the job is copied." : ""));
                         continue;
                     }
 
@@ -67,9 +85,15 @@ public class AlertSyncModule : ISyncModule
                                 @delay_between_responses = @DelayBetweenResponses,
                                 @notification_message = @NotificationMessage,
                                 @include_event_description_in = @IncludeEventDescription,
-                                @database_name = @DatabaseName",
+                                @database_name = @DatabaseName,
+                                @event_description_keyword = @EventKeyword,
+                                @performance_condition = @PerformanceCondition,
+                                @wmi_namespace = @WmiNamespace,
+                                @wmi_query = @WmiQuery,
+                                @job_name = @JobName",
                             new { alert.Name, alert.MessageId, alert.Severity, alert.Enabled, alert.DelayBetweenResponses,
-                                  alert.NotificationMessage, alert.IncludeEventDescription, alert.DatabaseName });
+                                  alert.NotificationMessage, alert.IncludeEventDescription, alert.DatabaseName,
+                                  alert.EventKeyword, alert.PerformanceCondition, alert.WmiNamespace, alert.WmiQuery, alert.JobName });
                         changes.AddRange(settingsDiffer);
                     }
 
@@ -114,9 +138,16 @@ public class AlertSyncModule : ISyncModule
         const string alertSql = @"
             SELECT a.name AS Name, a.message_id AS MessageId, a.severity AS Severity,
                    a.enabled AS Enabled, a.delay_between_responses AS DelayBetweenResponses,
-                   a.notification_message AS NotificationMessage, a.database_name AS DatabaseName,
-                   a.include_event_description AS IncludeEventDescription
+                   a.notification_message AS NotificationMessage,
+                   a.include_event_description AS IncludeEventDescription, a.event_description_keyword AS EventKeyword,
+                   -- A WMI alert (event_id 8) keeps its namespace and query in the columns of the other alert types.
+                   CASE WHEN a.event_id = 8 THEN NULL ELSE a.database_name END AS DatabaseName,
+                   CASE WHEN a.event_id = 8 THEN NULL ELSE a.performance_condition END AS PerformanceCondition,
+                   CASE WHEN a.event_id = 8 THEN a.database_name END AS WmiNamespace,
+                   CASE WHEN a.event_id = 8 THEN a.performance_condition END AS WmiQuery,
+                   j.name AS JobName
             FROM msdb.dbo.sysalerts a
+            LEFT JOIN msdb.dbo.sysjobs j ON j.job_id = a.job_id
             ORDER BY a.name";
 
         // notification_method is a bitmask: 1 = e-mail, 2 = pager, 4 = net send.
@@ -155,7 +186,29 @@ public class AlertSyncModule : ISyncModule
             diffs.Add("notification message");
         if (!string.IsNullOrEmpty(p.DatabaseName) && !string.Equals(p.DatabaseName, s.DatabaseName, StringComparison.OrdinalIgnoreCase))
             diffs.Add("database");
+        if (!string.IsNullOrEmpty(p.EventKeyword) && !string.Equals(p.EventKeyword, s.EventKeyword, StringComparison.Ordinal))
+            diffs.Add("event text filter");
+        if (p.PerformanceCondition != null && !string.Equals(p.PerformanceCondition, s.PerformanceCondition, StringComparison.OrdinalIgnoreCase))
+            diffs.Add("performance condition");
+        if (p.WmiQuery != null && (!string.Equals(p.WmiNamespace, s.WmiNamespace, StringComparison.OrdinalIgnoreCase) || p.WmiQuery != s.WmiQuery))
+            diffs.Add("WMI query");
+        if (p.JobName != null && !string.Equals(p.JobName, s.JobName, StringComparison.OrdinalIgnoreCase))
+            diffs.Add("job to start");
         return diffs;
+    }
+
+    private const string DefaultInstance = "MSSQLSERVER";
+
+    // Performance counters and the WMI namespace contain the instance name, so they are changed to the secondary's.
+    private static void AdaptToInstance(AlertInfo alert, string serviceName)
+    {
+        if (alert.PerformanceCondition != null)
+        {
+            var prefix = serviceName.Equals(DefaultInstance, StringComparison.OrdinalIgnoreCase) ? "SQLServer:" : $"MSSQL${serviceName}:";
+            alert.PerformanceCondition = Regex.Replace(alert.PerformanceCondition, @"^(SQLServer|MSSQL\$[^:|]+):", _ => prefix, RegexOptions.IgnoreCase);
+        }
+        if (alert.WmiNamespace != null)
+            alert.WmiNamespace = Regex.Replace(alert.WmiNamespace, @"(\\ServerEvents\\)[^\\]+$", m => m.Groups[1].Value + serviceName, RegexOptions.IgnoreCase);
     }
 
     private static async Task<List<string>> AddMissingNotificationsAsync(

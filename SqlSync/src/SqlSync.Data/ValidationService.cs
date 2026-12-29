@@ -50,6 +50,7 @@ public class ValidationService
             results.AddRange(await ValidateJobsAsync(primary, secondary, excludedJobs));
             results.AddRange(await ValidateOperatorsAsync(primary, secondary));
             results.AddRange(await ValidateLinkedServersAsync(primary, secondary));
+            results.AddRange(await ValidateOtherObjectsAsync(primary, secondary));
         }
         return results;
     }
@@ -229,6 +230,92 @@ public class ValidationService
             results.Add(new ValidationResult { ObjectType = "ServerRole", ObjectName = "ERROR", Status = "Error", Detail = ex.Message, TargetInstance = secondary.InstanceName });
         }
         return results;
+    }
+
+    private static ValidationResult Row(string type, string name, string status, string detail, SqlInstance secondary) =>
+        new() { ObjectType = type, ObjectName = name, Status = status, Detail = detail, TargetInstance = secondary.InstanceName };
+
+    // Custom messages, alerts, proxies and Database Mail. Each kind is read separately, so an error in one does not hide the others.
+    private static async Task<List<ValidationResult>> ValidateOtherObjectsAsync(SqlInstance primary, SqlInstance secondary)
+    {
+        var results = new List<ValidationResult>();
+        async Task Check(string type, Func<SqlConnection, SqlConnection, Task> compare)
+        {
+            try
+            {
+                using var primConn = new SqlConnection(primary.ConnectionString);
+                using var secConn = new SqlConnection(secondary.ConnectionString);
+                await compare(primConn, secConn);
+            }
+            catch (Exception ex) { results.Add(Row(type, "ERROR", "Error", ex.Message, secondary)); }
+        }
+
+        await Check("Message", async (prim, sec) =>
+        {
+            foreach (var (m, status, detail) in UserMessages.Compare(await UserMessages.ReadAsync(prim), await UserMessages.ReadAsync(sec)))
+                results.Add(Row("Message", m.MessageId.ToString(), status, detail, secondary));
+        });
+        await Check("Alert", async (prim, sec) =>
+        {
+            const string sql = "SELECT name FROM msdb.dbo.sysalerts ORDER BY name";
+            var existing = (await sec.QueryAsync<string>(sql)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in (await prim.QueryAsync<string>(sql)).Where(n => !existing.Contains(n)))
+                results.Add(Row("Alert", name, "Missing", "Not found on secondary", secondary));
+        });
+        await Check("Proxy", async (prim, sec) =>
+        {
+            foreach (var (p, status, detail) in AgentProxies.Compare(await AgentProxies.ReadAsync(prim), await AgentProxies.ReadAsync(sec)))
+                results.Add(Row("Proxy", p.Name, status, detail, secondary));
+        });
+        await Check("DatabaseMail", async (prim, sec) =>
+        {
+            var source = await MailObjects.ReadAsync(prim);
+            var target = await MailObjects.ReadAsync(sec);
+            foreach (var (a, status, detail) in MailObjects.CompareAccounts(source, target))
+                results.Add(Row("DatabaseMail", a.Name, status, detail, secondary));
+            foreach (var (p, status, detail) in MailObjects.CompareProfiles(source, target))
+                results.Add(Row("DatabaseMail", p.Name, status, detail, secondary));
+        });
+        await Check("Certificate", async (prim, sec) => results.AddRange(await CompareCertificatesAsync(prim, sec, secondary)));
+        await Check("ServerSetting", async (prim, sec) => results.AddRange(await CompareSettingsAsync(prim, sec, secondary)));
+        return results;
+    }
+
+    private const string NotCopied = "SqlSync does not copy this.";
+
+    // Certificates in master, matched by thumbprint. Without its certificate an encrypted database cannot be opened.
+    private static async Task<List<ValidationResult>> CompareCertificatesAsync(SqlConnection prim, SqlConnection sec, SqlInstance secondary)
+    {
+        const string sql = @"
+            SELECT name AS Name, CONVERT(VARCHAR(100), thumbprint, 2) AS Thumbprint,
+                   CAST(CASE WHEN pvt_key_encryption_type = 'NA' THEN 0 ELSE 1 END AS BIT) AS HasPrivateKey
+            FROM master.sys.certificates WHERE name NOT LIKE '##%' ORDER BY name";
+        var existing = (await sec.QueryAsync<(string Name, string Thumbprint, bool HasPrivateKey)>(sql)).ToLookup(c => c.Thumbprint);
+        var databases = (await prim.QueryAsync<(string Thumbprint, string Database)>(@"
+            SELECT CONVERT(VARCHAR(100), encryptor_thumbprint, 2), DB_NAME(database_id)
+            FROM sys.dm_database_encryption_keys WHERE DB_NAME(database_id) <> 'tempdb'")).ToLookup(d => d.Thumbprint, d => d.Database);
+
+        return (await prim.QueryAsync<(string Name, string Thumbprint, bool HasPrivateKey)>(sql)).Select(c =>
+        {
+            var usedBy = databases[c.Thumbprint].ToList();
+            var use = usedBy.Count == 0 ? "" : $" Encrypts: {string.Join(", ", usedBy)}. They cannot be restored or opened without it.";
+            if (!existing.Contains(c.Thumbprint))
+                return Row("Certificate", c.Name, "Missing", $"No certificate with the same thumbprint on secondary.{use} {NotCopied}", secondary);
+            return c.HasPrivateKey && !existing[c.Thumbprint].Any(s => s.HasPrivateKey)
+                ? Row("Certificate", c.Name, "Differs", $"The secondary has it without its private key.{use} {NotCopied}", secondary)
+                : Row("Certificate", c.Name, "InSync", usedBy.Count == 0 ? "" : $"Encrypts: {string.Join(", ", usedBy)}", secondary);
+        }).ToList();
+    }
+
+    // sp_configure settings that both versions have. Only differences get a line.
+    private static async Task<List<ValidationResult>> CompareSettingsAsync(SqlConnection prim, SqlConnection sec, SqlInstance secondary)
+    {
+        const string sql = "SELECT name, CAST(value_in_use AS BIGINT) FROM sys.configurations ORDER BY name";
+        var existing = (await sec.QueryAsync<(string Name, long Value)>(sql)).ToDictionary(s => s.Name, s => s.Value, StringComparer.OrdinalIgnoreCase);
+        return (await prim.QueryAsync<(string Name, long Value)>(sql))
+            .Where(p => existing.TryGetValue(p.Name, out var value) && value != p.Value)
+            .Select(p => Row("ServerSetting", p.Name, "Differs", $"Primary: {p.Value}, secondary: {existing[p.Name]}. {NotCopied}", secondary))
+            .ToList();
     }
 
     private static async Task<List<ValidationResult>> ValidatePermissionsAsync(SqlInstance primary, SqlInstance secondary, HashSet<string> excludes)

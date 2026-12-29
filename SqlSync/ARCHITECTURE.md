@@ -128,6 +128,7 @@ Data-access layer. One Dapper-backed repository per Core interface, plus:
 - **`DbConnectionFactory`** — Singleton holding the central DB connection string; produces fresh `SqlConnection` instances on demand
 - **`AgRoleProbe`** — Reads an instance's server name and live AG role, and keeps "could not be read" separate from "standalone"
 - **`ServerPermissions`** — Reads and compares direct server permissions; shared by `PermissionSyncModule` and `ValidationService`
+- **`UserMessages`**, **`MailObjects`**, **`AgentProxies`** — Read and compare these objects; shared by `SupportObjectSyncModule` and `ValidationService`
 - **`ValidationService`** — Cross-instance comparison logic used by the "Validate" UI feature
 
 All SQL is inline (no EF Core, no migrations framework). Schema is managed by the three scripts in `db/`.
@@ -140,7 +141,7 @@ Heart of the system.
 1. Look up the group → resolve the primary instance.
 2. Insert a `SyncHistory` header row with status `Running`.
 3. **Pre-sync guard**: verify that the primary's configured `Role` and its live AG role are both `Primary`. If not, abort with status `Skipped`. If the live role can't be read, abort with status `Failed`.
-4. Build the module pipeline from `SyncConfiguration` flags (`SyncLogins`, `SyncServerRoles`, `SyncOperators`, `SyncAlerts`, `SyncJobs`, `SyncLinkedServers`).
+4. Build the module pipeline from `SyncConfiguration` flags (`SyncLogins`, `SyncServerRoles`, `SyncDatabaseMail`, `SyncOperators`, `SyncAlerts`, `SyncJobs`, `SyncLinkedServers`).
 5. For each secondary (ordered by `SyncOrder`), check that it can be reached and is not the same server as the primary. Then for each module → call `module.ExecuteAsync(primary, secondary, config)`.
 6. Persist per-item rows to `SyncHistoryDetail`.
 7. Update `SyncHistory` to `Success` / `PartialSuccess` / `Failed`.
@@ -153,6 +154,7 @@ Heart of the system.
 | `LoginSyncModule` | SQL & Windows logins, password hashes and policy, default database, enabled/disabled state | Only differences are written. A SQL login with a different SID is reported as failed, never dropped. Excludes via `ExcludeLoginList` JSON array. |
 | `ServerRoleSyncModule` | User-defined server roles and all server role memberships | Adds missing roles and memberships; never removes any. Skips members in `ExcludeLoginList`. |
 | `PermissionSyncModule` | Server permissions granted or denied directly to logins and user-defined roles (server, login, role and endpoint level) | Runs with `SyncServerRoles`, after roles. Adds or changes permissions to match the primary; never removes extra ones. Skips `public`, built-in accounts and `ExcludeLoginList`. |
+| `SupportObjectSyncModule` | Custom messages, Database Mail accounts and profiles, SQL Agent proxies and their credentials | Runs with `SyncDatabaseMail`. One transaction: all or nothing. Adds missing mail objects and proxies and never changes existing ones. No passwords. |
 | `OperatorSyncModule` | `msdb.dbo.sysoperators` rows | |
 | `AlertSyncModule` | `msdb.dbo.sysalerts` + notifications | |
 | `JobSyncModule` | `msdb.dbo.sysjobs` including steps, schedules, notifications and step proxies | Always disabled on the secondary. A job whose definition differs is dropped and recreated in one transaction. |
