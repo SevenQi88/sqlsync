@@ -19,22 +19,7 @@
                 </select>
                 <div class="form-text">⚠️ After a failover, update this to match the actual AG role.</div>
             </div>
-            <div class="mb-3">
-                <label class="form-label fw-bold">Connection String</label>
-                <input asp-for="ConnectionString" class="form-control" />
-                <span asp-validation-for="ConnectionString" class="text-danger small"></span>
-                <div class="form-text">Password is not shown. Use the field below to change it.</div>
-            </div>
-            <div class="mb-3">
-                <label class="form-label fw-bold">Password</label>
-                <input type="password" name="newPassword" id="newPassword" class="form-control" placeholder="Leave blank to keep existing password" autocomplete="new-password" />
-                <div class="mt-1">
-                    <button type="button" class="btn btn-outline-info btn-sm" id="testConnBtn">
-                        <i class="bi bi-plug"></i> Test Connection
-                    </button>
-                    <span id="testConnResult" class="ms-2 small"></span>
-                </div>
-            </div>
+            <partial name="_Connection" model="Model" />
             <div class="mb-3">
                 <label class="form-label fw-bold">Description</label>
                 <input asp-for="Description" class="form-control" />
@@ -67,20 +52,5 @@
 </div>
 
 @section Scripts {
-<script>
-document.getElementById('testConnBtn').addEventListener('click', function() {
-    const cs = document.querySelector('[name="ConnectionString"]').value;
-    const pwd = document.getElementById('newPassword').value;
-    const result = document.getElementById('testConnResult');
-    result.textContent = 'Testing...';
-    fetch('@Url.Action("TestConnection")', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ connectionString: cs, password: pwd })
-    }).then(r => r.json()).then(d => {
-        result.textContent = d.message;
-        result.className = 'ms-2 small ' + (d.success ? 'text-success' : 'text-danger');
-    });
-});
-</script>
+    <partial name="_ConnectionScript" model="Model" />
 }

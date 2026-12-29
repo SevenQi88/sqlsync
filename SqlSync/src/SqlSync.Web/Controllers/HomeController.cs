@@ -1,9 +1,9 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SqlSync.Core.Interfaces;
 using SqlSync.Core.Services;
 using SqlSync.Web.Models;
+using SqlSync.Web.Services;
 
 namespace SqlSync.Web.Controllers;
 
@@ -23,16 +23,16 @@ public class HomeController : Controller
 
     public async Task<IActionResult> Index()
     {
-        var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
+        var userIds = User.GetUserIds();
         var isSysAdmin = User.IsInRole("SysAdmin");
 
         var groups = isSysAdmin
             ? await _groupRepo.GetActiveAsync()
-            : await _groupRepo.GetActiveForUserAsync(userId);
+            : await _groupRepo.GetActiveForUserAsync(userIds);
 
         var recentHistory = isSysAdmin
             ? await _historyRepo.GetRecentAsync(20)
-            : await _historyRepo.GetRecentForUserAsync(userId, 20);
+            : await _historyRepo.GetRecentForUserAsync(userIds, 20);
 
         var roleStatuses = await _roleCheck.CheckAllInstanceRolesAsync();
 

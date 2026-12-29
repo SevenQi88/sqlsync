@@ -12,6 +12,8 @@ SQL Agent jobs are always kept disabled on secondaries, so a job never runs on t
 
 It also detects when an instance's configured role no longer matches its actual role in the Availability Group, and emails the people you choose.
 
+People sign in to the website with a username and password, or automatically with a Windows account that is registered, or belongs to a registered Active Directory group. See [Active Directory sign-in](SqlSync/OPERATORS_GUIDE.md#active-directory-sign-in).
+
 ## Components
 
 | Project | Purpose |
@@ -55,7 +57,7 @@ Both programs use one central SQL Server database, `SqlSyncDb`.
    dotnet run --project src/SqlSync.Web
    ```
 
-5. Sign in as `admin` with the password you chose, then change it.
+5. Sign in as `admin` with the password you chose, then change it. To sign in with your Windows account instead, add it under **User Management** > **Add AD User or Group**.
 
 Git ignores `appsettings.Local.json`. Never put real server names or passwords in `appsettings.json`.
 

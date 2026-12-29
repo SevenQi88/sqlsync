@@ -12,5 +12,5 @@ public interface ISyncHistoryRepository
     Task<SyncHistory?> GetByIdAsync(int historyId);
     Task<IEnumerable<SyncHistoryDetail>> GetDetailsAsync(int historyId);
     Task<int> PurgeAsync(int olderThanDays);
-    Task<IEnumerable<SyncHistory>> GetRecentForUserAsync(int userId, int count = 50);
+    Task<IEnumerable<SyncHistory>> GetRecentForUserAsync(int[] userIds, int count = 50);
 }

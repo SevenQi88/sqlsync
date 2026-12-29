@@ -1,10 +1,10 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SqlSync.Core.Interfaces;
 using SqlSync.Data;
 using SqlSync.SyncEngine;
 using SqlSync.SyncEngine.Models;
+using SqlSync.Web.Services;
 
 namespace SqlSync.Web.Controllers;
 
@@ -30,8 +30,8 @@ public class SyncController : Controller
         // Access check for non-admin users
         if (!User.IsInRole("SysAdmin"))
         {
-            var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-            var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userId)).ToHashSet();
+            var userIds = User.GetUserIds();
+            var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userIds)).ToHashSet();
             if (!accessibleGroupIds.Contains(groupId))
                 return Request.Headers["X-Requested-With"] == "XMLHttpRequest"
                     ? Json(new { success = false, message = "Access denied." })
@@ -88,8 +88,8 @@ public class SyncController : Controller
         // Access check for non-admin users
         if (!User.IsInRole("SysAdmin"))
         {
-            var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-            var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userId)).ToHashSet();
+            var userIds = User.GetUserIds();
+            var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userIds)).ToHashSet();
             if (!accessibleGroupIds.Contains(groupId))
                 return Forbid();
         }

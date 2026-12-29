@@ -12,5 +12,5 @@ public interface IInstanceRepository
     Task DeleteAsync(int instanceId);
     Task HardDeleteAsync(int instanceId);
     Task UpdateRoleAsync(int instanceId, string role);
-    Task<IEnumerable<int>> GetIdsCreatedByAsync(int userId);
+    Task<IEnumerable<int>> GetIdsCreatedByAsync(int[] userIds);
 }

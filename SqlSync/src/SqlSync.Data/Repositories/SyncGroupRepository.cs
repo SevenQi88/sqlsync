@@ -155,33 +155,31 @@ public class SyncGroupRepository : ISyncGroupRepository
         return count > 0;
     }
 
-    public async Task<IEnumerable<SyncGroup>> GetAllForUserAsync(int userId)
+    public async Task<IEnumerable<SyncGroup>> GetAllForUserAsync(int[] userIds)
     {
         using var conn = _factory.CreateCentralConnection();
         var groups = (await conn.QueryAsync<SyncGroup, SqlInstance, SyncGroup>(@"
             SELECT g.*, i.*
             FROM SyncGroups g
             JOIN SqlInstances i ON g.PrimaryInstanceId = i.InstanceId
-            JOIN UserSyncGroupAccess a ON g.GroupId = a.GroupId
-            WHERE a.UserId = @UserId
+            WHERE g.GroupId IN (SELECT GroupId FROM UserSyncGroupAccess WHERE UserId IN @UserIds)
             ORDER BY g.GroupName",
             (g, i) => { g.PrimaryInstance = i; return g; },
-            new { UserId = userId }, splitOn: "InstanceId")).ToList();
+            new { UserIds = userIds }, splitOn: "InstanceId")).ToList();
         return groups;
     }
 
-    public async Task<IEnumerable<SyncGroup>> GetActiveForUserAsync(int userId)
+    public async Task<IEnumerable<SyncGroup>> GetActiveForUserAsync(int[] userIds)
     {
         using var conn = _factory.CreateCentralConnection();
         var groups = (await conn.QueryAsync<SyncGroup, SqlInstance, SyncGroup>(@"
             SELECT g.*, i.*
             FROM SyncGroups g
             JOIN SqlInstances i ON g.PrimaryInstanceId = i.InstanceId
-            JOIN UserSyncGroupAccess a ON g.GroupId = a.GroupId
-            WHERE a.UserId = @UserId AND g.IsActive = 1
+            WHERE g.GroupId IN (SELECT GroupId FROM UserSyncGroupAccess WHERE UserId IN @UserIds) AND g.IsActive = 1
             ORDER BY g.GroupName",
             (g, i) => { g.PrimaryInstance = i; return g; },
-            new { UserId = userId }, splitOn: "InstanceId")).ToList();
+            new { UserIds = userIds }, splitOn: "InstanceId")).ToList();
         return groups;
     }
 

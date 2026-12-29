@@ -1,0 +1,36 @@
+@model SqlSync.Core.Models.SqlInstance
+@{ var isNew = Model.InstanceId == 0; }
+<div class="mb-3">
+    <label class="form-label fw-bold d-block">Sign In to SQL Server With</label>
+    <div class="form-check form-check-inline">
+        <input class="form-check-input" type="radio" name="signIn" id="signInSql" checked />
+        <label class="form-check-label" for="signInSql">SQL Server login</label>
+    </div>
+    <div class="form-check form-check-inline">
+        <input class="form-check-input" type="radio" name="signIn" id="signInWindows" />
+        <label class="form-check-label" for="signInWindows">Windows account</label>
+    </div>
+    <div class="form-text d-none" id="windowsHelp">
+        No login or password is needed. This website connects as <strong>@System.Security.Principal.WindowsIdentity.GetCurrent().Name</strong>,
+        and the Worker service as the account it runs under. Both need access to this SQL Server.
+    </div>
+</div>
+<div class="mb-3">
+    <label class="form-label fw-bold">Connection String</label>
+    <input asp-for="ConnectionString" class="form-control" autocomplete="off" />
+    <span asp-validation-for="ConnectionString" class="text-danger small"></span>
+</div>
+<div class="mb-3" id="passwordField">
+    <label class="form-label fw-bold">Password</label>
+    <input type="password" name="newPassword" id="newPassword" class="form-control" placeholder="@(isNew ? "Enter password" : "Leave blank to keep existing password")" autocomplete="new-password" />
+    @if (!isNew)
+    {
+        <div class="form-text">The current password is not shown.</div>
+    }
+</div>
+<div class="mb-3">
+    <button type="button" class="btn btn-outline-info btn-sm" id="testConnBtn">
+        <i class="bi bi-plug"></i> Test Connection
+    </button>
+    <span id="testConnResult" class="ms-2 small"></span>
+</div>

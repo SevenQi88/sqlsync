@@ -3,14 +3,23 @@
 
 <div class="d-flex justify-content-between align-items-center mb-3">
     <h2><i class="bi bi-people"></i> User Management</h2>
-    <a asp-action="Create" class="btn btn-primary"><i class="bi bi-person-plus"></i> Add User</a>
+    <div>
+        <a asp-action="Create" class="btn btn-primary"><i class="bi bi-person-plus"></i> Add User</a>
+        <a asp-action="CreateAdAccount" class="btn btn-outline-primary"><i class="bi bi-people-fill"></i> Add AD User or Group</a>
+    </div>
 </div>
+
+@if (ViewBag.WindowsSignInOff)
+{
+    <div class="alert alert-warning">AD users and groups cannot sign in yet: turn on Windows Authentication for this site in IIS, and keep Anonymous Authentication on.</div>
+}
 
 <table class="table table-hover shadow-sm bg-white">
     <thead class="table-dark">
         <tr>
             <th>Username</th>
             <th>Display Name</th>
+            <th>Sign-in</th>
             <th>Role</th>
             <th>Status</th>
             <th>Last Login</th>
@@ -23,6 +32,7 @@
             <tr class="@(!u.IsActive ? "table-secondary" : "")">
                 <td>@u.Username</td>
                 <td>@u.DisplayName</td>
+                <td>@if (u.IsWindowsGroup) { <span><i class="bi bi-people-fill"></i> AD group</span> } else if (u.IsWindows) { <span><i class="bi bi-windows"></i> AD user</span> } else { <span><i class="bi bi-person"></i> Password</span> }</td>
                 <td>
                     @if (u.Role == "SysAdmin")
                     {
@@ -51,7 +61,7 @@
                     @if (u.IsActive)
                     {
                         <form asp-action="Delete" asp-route-id="@u.UserId" method="post" class="d-inline"
-                              onsubmit="return confirm('Deactivate user @u.Username?');">
+                              data-name="@u.Username" onsubmit="return confirm('Deactivate ' + this.dataset.name + '?');">
                             @Html.AntiForgeryToken()
                             <button type="submit" class="btn btn-sm btn-outline-danger" title="Deactivate">
                                 <i class="bi bi-person-x"></i>

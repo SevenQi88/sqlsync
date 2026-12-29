@@ -1,11 +1,16 @@
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.Negotiate;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using SqlSync.Core.Interfaces;
 using SqlSync.Core.Services;
 using SqlSync.Data;
 using SqlSync.Data.Repositories;
 using SqlSync.SyncEngine;
 using SqlSync.Web.Services;
+
+[assembly: System.Runtime.Versioning.SupportedOSPlatform("windows")]
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -26,7 +31,7 @@ builder.Services.AddDataProtection()
     .SetApplicationName("SqlSync");
 
 // Authentication
-builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+var authentication = builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
     {
         options.LoginPath = "/Account/Login";
@@ -36,6 +41,19 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         options.Events.OnValidatePrincipal = SessionValidator.ValidateAsync;
     });
 builder.Services.AddAuthorization();
+
+// IIS identifies Windows accounts itself. Without IIS (dotnet run), the website does it.
+if (!builder.Services.Any(s => s.ServiceType == typeof(IServerIntegratedAuth)))
+{
+    // Not kept for the connection: only the sign-in request may use the Windows account.
+    authentication.AddNegotiate(options => options.PersistNtlmCredentials = false);
+    // Windows sign-in does not work over HTTP/2.
+    builder.WebHost.ConfigureKestrel(options => options.ConfigureEndpointDefaults(endpoint => endpoint.Protocols = HttpProtocols.Http1));
+}
+
+// IIS must not sign anyone in by itself: a Windows account counts only after it is matched with the registered AD users and groups.
+builder.Services.Configure<IISServerOptions>(options => options.AutomaticAuthentication = false);
+builder.Services.Configure<IISOptions>(options => options.AutomaticAuthentication = false);
 
 // Central DB
 var centralCs = builder.Configuration.GetConnectionString("CentralDb")!;
@@ -58,6 +76,7 @@ builder.Services.AddScoped<IEmailReportService, WebEmailReportService>();
 builder.Services.AddScoped<IAgRoleCheckService, WebAgRoleCheckService>();
 builder.Services.AddScoped<SyncOrchestrator>();
 builder.Services.AddScoped<AuthService>();
+builder.Services.AddScoped<WindowsSignIn>();
 
 var app = builder.Build();
 

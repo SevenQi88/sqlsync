@@ -1,0 +1,37 @@
+@model SqlSync.Web.Models.CreateAdAccountViewModel
+@{ ViewData["Title"] = "Add AD User or Group"; }
+
+<h2><i class="bi bi-people-fill"></i> Add AD User or Group</h2>
+<div class="row">
+    <div class="col-md-6">
+        <div class="card shadow-sm">
+            <div class="card-body">
+                <p class="text-muted small">An Active Directory user can sign in with their Windows account. For a group, so can every member, including members of groups inside it. Each of them gets the role below.</p>
+                <form asp-action="CreateAdAccount" method="post">
+                    @Html.AntiForgeryToken()
+                    @if (!ViewData.ModelState.IsValid)
+                    {
+                        <div class="alert alert-danger py-2 small">@Html.ValidationSummary(false)</div>
+                    }
+                    <div class="mb-3">
+                        <label class="form-label" asp-for="AccountName"></label>
+                        <input asp-for="AccountName" class="form-control" placeholder="DOMAIN\User or DOMAIN\Group" autofocus />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" asp-for="DisplayName"></label>
+                        <input asp-for="DisplayName" class="form-control" />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" asp-for="Role"></label>
+                        <select asp-for="Role" class="form-select">
+                            <option value="User">User</option>
+                            <option value="SysAdmin">SysAdmin</option>
+                        </select>
+                    </div>
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg"></i> Add</button>
+                    <a asp-action="Index" class="btn btn-outline-secondary ms-2">Cancel</a>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>

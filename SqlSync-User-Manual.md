@@ -603,8 +603,9 @@ Navigate to the SqlSync web URL (e.g., `http://sqlsync-server/`). You will be pr
 2. Click **Add Instance**
 3. Enter the server name (e.g., `SQL-NODE1` or `SQL-NODE1\INSTANCE`)
 4. Set **Role** to `Primary`
-5. Enter a description (optional)
-6. Click **Save**, then click **Test Connection** to verify connectivity
+5. Choose how SqlSync signs in to that server: **SQL Server login** (enter the login after `User Id=` in the connection string, and its password in the password box) or **Windows account** (no login or password)
+6. Enter a description (optional)
+7. Click **Test Connection** to verify connectivity, then click **Save**
 
 **Step 3: Add Secondary Instance(s)**
 
@@ -696,6 +697,9 @@ Displays all registered instances in a table with columns: Name, Role, Descripti
 |---|---|
 | Server Name | SQL Server instance name in `SERVER` or `SERVER\INSTANCE` format |
 | Role | `Primary` or `Secondary` — must match the actual AG role |
+| Sign In to SQL Server With | **SQL Server login**, or **Windows account**, which uses the accounts that the website and the Worker service run under. Both accounts need `sysadmin` (or equivalent) on the server |
+| Connection String | Filled in from the server name when you add an instance. You can change it |
+| Password | Password of the SQL Server login. Hidden for a Windows account |
 | Description | Optional free-text label |
 
 > **Note:** The Role field determines which instances are used as sync sources. Only instances with `Role = Primary` serve as the data source for a sync group. Setting this incorrectly will either prevent syncs from running or sync data in the wrong direction.
@@ -985,11 +989,13 @@ On the Reports page, click **Test DB Mail** to send a test message. If it fails,
 
 ## 9. Authentication & User Management
 
-SqlSync uses cookie-based authentication. All users must log in before accessing the application.
+SqlSync supports two ways to sign in: a username and password kept in SqlSync, and a Windows account that is registered, or that belongs to a registered Active Directory (AD) group. All users must sign in before accessing the application.
 
 ### 9.1 Logging In
 
 Navigate to the SqlSync URL. If you are not authenticated, you are redirected to the **Login** page. Enter your username and password to proceed.
+
+If AD sign-in is set up, SqlSync detects your Windows account and signs you in without this page. If your account is not registered, this page opens with a message, and you can sign in with a username and password. To use a username and password instead, click **Logout** first.
 
 **Default administrator account (created when the web app first starts):**
 
@@ -1007,7 +1013,7 @@ SqlSync has two roles:
 | Role | Description |
 |---|---|
 | **SysAdmin** | Full access to all features, all Sync Groups, user management, Instances page, and Mismatch Log |
-| **User** | Can only view, edit, sync, and validate the Sync Groups explicitly assigned to their account. Can change their own password. Cannot access Instances, Mismatch Log, or User Management. |
+| **User** | Can only view, edit, sync, and validate the Sync Groups explicitly assigned to their account. Can change their own password, unless they sign in through AD. Cannot access Instances, Mismatch Log, or User Management. |
 
 ### 9.3 Changing Your Password
 
@@ -1016,7 +1022,7 @@ SqlSync has two roles:
 3. Enter your current password and the new password (twice to confirm)
 4. Click **Save**
 
-All users (SysAdmin and User) can change their own password at any time.
+All users with a SqlSync password (SysAdmin and User) can change it at any time. AD users change their password in Windows.
 
 ### 9.4 User Management (SysAdmin Only)
 
@@ -1024,13 +1030,31 @@ All users (SysAdmin and User) can change their own password at any time.
 
 #### User List
 
-Displays all user accounts with columns: Username, Role, and Actions.
+Displays all user accounts with columns: Username, Display Name, Sign-in (password, AD user or AD group), Role, Status, Last Login, and Actions.
 
 #### Creating a User
 
 1. Click **Create User**
 2. Enter a username, initial password, and select a role (`SysAdmin` or `User`)
 3. Click **Save**
+
+#### Adding an AD User or Group
+
+1. Click **Add AD User or Group**
+2. Enter the name as `DOMAIN\User` or `DOMAIN\Group`, a display name, and a role
+3. Click **Add**
+4. For the `User` role, select the sync groups that the user or the group's members may use, then click **Save Changes**
+
+The user can then sign in with their Windows account. For a group, so can every member, including members of groups inside it. Someone who matches several records gets the highest role and the sync groups of all of them. If a member without a record of their own creates a sync group, the whole AD group can use it.
+
+The web server must first be prepared:
+
+- It is joined to the domain.
+- Windows Authentication is installed and turned on for the site in IIS, and Anonymous Authentication stays on. A site started with `dotnet run` needs no such setting.
+- When updating from an earlier version, `db/02_CreateAuthTables.sql` was run again on the central database.
+- Browsers treat the SqlSync address as a Local intranet site. Otherwise they ask for the Windows username and password.
+
+> **Important:** Keep at least one SysAdmin with a password, in case Active Directory is unavailable.
 
 #### Editing a User
 
@@ -1063,10 +1087,12 @@ If a user attempts to navigate to a page they are not authorized to access (e.g.
 | Page | URL | Description |
 |---|---|---|
 | Login | `/Account/Login` | Cookie-based login form |
+| Windows sign-in | `/Account/WindowsLogin` | Signs in with the Windows account; opened automatically |
 | Change Password | `/Account/ChangePassword` | Change the current user's password |
 | Access Denied | `/Account/AccessDenied` | Shown when a user lacks permission |
 | User Management (Index) | `/Users` | List all users (SysAdmin only) |
 | User Management (Create) | `/Users/Create` | Create a new user (SysAdmin only) |
+| User Management (Add AD User or Group) | `/Users/CreateAdAccount` | Register an AD user or group (SysAdmin only) |
 | User Management (Edit) | `/Users/Edit/{id}` | Edit user, role, and group assignments (SysAdmin only) |
 
 ## 10. Security Guide
@@ -1113,10 +1139,10 @@ Always use encrypted connections in production:
 
 ### Web Portal Access
 
-- SqlSync uses cookie-based authentication with built-in user accounts (see [Section 9](#9-authentication--user-management))
+- SqlSync uses built-in user accounts and, optionally, Active Directory users and groups (see [Section 9](#9-authentication--user-management))
 - Change the default `admin` password immediately after deployment
 - Restrict access using the two-role model: `SysAdmin` for full control, `User` for scoped Sync Group access
-- Optionally layer Windows Authentication on IIS in addition to the built-in login for defense-in-depth
+- Do not register very large AD groups such as Domain Users, especially as SysAdmin
 - Do not expose the SqlSync web portal to untrusted networks
 
 ### Password Hash Handling
@@ -1340,6 +1366,15 @@ The AG role check interval is configured separately from the sync interval:
 1. Verify the username and password. Credentials are case-sensitive.
 2. If this is a fresh deployment, use the default admin credentials: `admin` / the `DefaultAdmin:Password` value you set
 3. If the password was changed and forgotten, another SysAdmin can reset it via User Management. If no SysAdmin can log in, a DBA can rename the existing `admin` user in the `AppUsers` table, set `DefaultAdmin:Password` in the web app’s settings file and restart the web app, which then creates a new `admin` account with that password. Change that password immediately. Re-running `02_CreateAuthTables.sql` does not reset passwords.
+
+### Login Page: "Your Windows account is not yet registered in SqlSync"
+
+**Cause:** Neither the Windows account nor any AD group it belongs to is registered under **User Management**, or the record is inactive.
+
+**Resolution:**
+
+1. Register the account or one of its AD groups, or ask an AD administrator to add it to a registered group. Until then, sign in with a username and password
+2. After a change in AD, sign out of Windows and in again, then open SqlSync again
 
 ### Access Denied Page Appears
 

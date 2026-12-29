@@ -11,8 +11,8 @@ public class SyncGroupService
 
     public Task<IEnumerable<SyncGroup>> GetAllAsync() => _repo.GetAllAsync();
     public Task<IEnumerable<SyncGroup>> GetActiveAsync() => _repo.GetActiveAsync();
-    public Task<IEnumerable<SyncGroup>> GetAllForUserAsync(int userId) => _repo.GetAllForUserAsync(userId);
-    public Task<IEnumerable<SyncGroup>> GetActiveForUserAsync(int userId) => _repo.GetActiveForUserAsync(userId);
+    public Task<IEnumerable<SyncGroup>> GetAllForUserAsync(int[] userIds) => _repo.GetAllForUserAsync(userIds);
+    public Task<IEnumerable<SyncGroup>> GetActiveForUserAsync(int[] userIds) => _repo.GetActiveForUserAsync(userIds);
     public Task<SyncGroup?> GetByIdAsync(int id) => _repo.GetByIdAsync(id);
     public Task<int> CreateAsync(SyncGroup group) => _repo.CreateAsync(group);
     public Task UpdateAsync(SyncGroup group) => _repo.UpdateAsync(group);

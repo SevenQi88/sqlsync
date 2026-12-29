@@ -11,6 +11,10 @@
         <form asp-action="Login" method="post">
             @Html.AntiForgeryToken()
             <input type="hidden" name="returnUrl" value="@ViewBag.ReturnUrl" />
+            @if (TempData["SignInNotice"] is string notice)
+            {
+                <div class="alert alert-warning py-2 small"><i class="bi bi-exclamation-triangle"></i> @notice</div>
+            }
             @if (!ViewData.ModelState.IsValid)
             {
                 <div class="alert alert-danger py-2 small">
@@ -31,5 +35,9 @@
             </div>
             <button type="submit" class="btn btn-primary w-100"><i class="bi bi-box-arrow-in-right"></i> Sign In</button>
         </form>
+        @if (ViewBag.WindowsSignIn == true)
+        {
+            <a asp-action="WindowsLogin" asp-route-returnUrl="@ViewBag.ReturnUrl" class="btn btn-outline-secondary w-100 mt-2"><i class="bi bi-windows"></i> Sign In with Windows Account</a>
+        }
     </div>
 </div>

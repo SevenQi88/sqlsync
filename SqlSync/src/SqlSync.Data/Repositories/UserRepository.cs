@@ -33,12 +33,27 @@ public class UserRepository : IUserRepository
             "SELECT * FROM AppUsers ORDER BY Username");
     }
 
+    public async Task<IEnumerable<AppUser>> GetActiveByIdsAsync(int[] userIds)
+    {
+        using var conn = _factory.CreateCentralConnection();
+        return await conn.QueryAsync<AppUser>(
+            "SELECT * FROM AppUsers WHERE IsActive = 1 AND UserId IN @UserIds",
+            new { UserIds = userIds });
+    }
+
+    public async Task<IEnumerable<AppUser>> GetActiveWindowsRecordsAsync()
+    {
+        using var conn = _factory.CreateCentralConnection();
+        return await conn.QueryAsync<AppUser>(
+            "SELECT * FROM AppUsers WHERE IsActive = 1 AND WindowsSid IS NOT NULL");
+    }
+
     public async Task<int> CreateAsync(AppUser user)
     {
         using var conn = _factory.CreateCentralConnection();
         return await conn.ExecuteScalarAsync<int>(@"
-            INSERT INTO AppUsers (Username, DisplayName, PasswordHash, Role, IsActive, CreatedAt)
-            VALUES (@Username, @DisplayName, @PasswordHash, @Role, @IsActive, GETUTCDATE());
+            INSERT INTO AppUsers (Username, DisplayName, PasswordHash, Role, IsActive, CreatedAt, WindowsSid, IsWindowsGroup)
+            VALUES (@Username, @DisplayName, @PasswordHash, @Role, @IsActive, GETUTCDATE(), @WindowsSid, @IsWindowsGroup);
             SELECT SCOPE_IDENTITY();", user);
     }
 
@@ -77,12 +92,12 @@ public class UserRepository : IUserRepository
             new { UserId = userId });
     }
 
-    public async Task<IEnumerable<int>> GetAccessibleGroupIdsAsync(int userId)
+    public async Task<IEnumerable<int>> GetAccessibleGroupIdsAsync(int[] userIds)
     {
         using var conn = _factory.CreateCentralConnection();
         return await conn.QueryAsync<int>(
-            "SELECT GroupId FROM UserSyncGroupAccess WHERE UserId = @UserId",
-            new { UserId = userId });
+            "SELECT DISTINCT GroupId FROM UserSyncGroupAccess WHERE UserId IN @UserIds",
+            new { UserIds = userIds });
     }
 
     public async Task<IEnumerable<UserSyncGroupAccess>> GetGroupAccessAsync(int userId)

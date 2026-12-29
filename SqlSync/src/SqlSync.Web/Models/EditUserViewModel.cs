@@ -10,5 +10,7 @@ public class EditUserViewModel
     [Required] public string Role { get; set; } = "User";
     public bool IsActive { get; set; } = true;
     public int[] GroupIds { get; set; } = Array.Empty<int>();
+    public bool IsWindows { get; set; }
+    public bool IsWindowsGroup { get; set; }
     public string? NewPassword { get; set; }
 }

@@ -21,7 +21,8 @@ public static class ConnectionStringPassword
     {
         var builder = Parse(connectionString);
         foreach (var key in Keys) builder.Remove(key);
-        if (!string.IsNullOrEmpty(password)) builder["Password"] = password;
+        // A Windows account needs no password, so an old one is not kept.
+        if (!string.IsNullOrEmpty(password) && !UsesWindowsAccount(connectionString)) builder["Password"] = password;
         return builder.ConnectionString;
     }
 
@@ -32,6 +33,22 @@ public static class ConnectionStringPassword
             if (builder.TryGetValue(key, out var value)) return value?.ToString() ?? string.Empty;
         return string.Empty;
     }
+
+    // Mistakes that SQL Server would report in a confusing way, or not at all. Null when there are none.
+    public static string? FindMistake(string connectionString)
+    {
+        Parse(connectionString);
+        var builder = new SqlConnectionStringBuilder(connectionString);
+        // An empty name connects to the default instance on this computer.
+        if (string.IsNullOrWhiteSpace(builder.DataSource)) return "Enter the server name after Server=.";
+        // SQL Server logins cannot contain a backslash, so DOMAIN\name can never work here.
+        if (!builder.IntegratedSecurity && builder.UserID.Contains('\\'))
+            return "User Id is a Windows account or group, and SQL Server accepts only SQL logins there. Choose \"Windows account\" above instead.";
+        return null;
+    }
+
+    private static bool UsesWindowsAccount(string connectionString) =>
+        new SqlConnectionStringBuilder(connectionString).IntegratedSecurity;
 
     private static DbConnectionStringBuilder Parse(string connectionString)
     {

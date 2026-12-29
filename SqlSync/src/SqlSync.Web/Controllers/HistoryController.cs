@@ -1,7 +1,7 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SqlSync.Core.Interfaces;
+using SqlSync.Web.Services;
 
 namespace SqlSync.Web.Controllers;
 
@@ -21,12 +21,12 @@ public class HistoryController : Controller
 
     public async Task<IActionResult> Index()
     {
-        var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
+        var userIds = User.GetUserIds();
         var isSysAdmin = User.IsInRole("SysAdmin");
 
         var history = isSysAdmin
             ? await _historyRepo.GetRecentAsync(100)
-            : await _historyRepo.GetRecentForUserAsync(userId, 100);
+            : await _historyRepo.GetRecentForUserAsync(userIds, 100);
 
         return View(history);
     }
@@ -39,8 +39,8 @@ public class HistoryController : Controller
         // Access check for non-admin users
         if (!User.IsInRole("SysAdmin"))
         {
-            var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-            var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userId)).ToHashSet();
+            var userIds = User.GetUserIds();
+            var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userIds)).ToHashSet();
             if (!accessibleGroupIds.Contains(history.GroupId))
                 return Forbid();
         }

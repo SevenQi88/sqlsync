@@ -1,9 +1,9 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SqlSync.Core.Interfaces;
 using SqlSync.Core.Models;
 using SqlSync.Core.Services;
+using SqlSync.Web.Services;
 
 namespace SqlSync.Web.Controllers;
 
@@ -23,12 +23,12 @@ public class GroupsController : Controller
 
     public async Task<IActionResult> Index()
     {
-        var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
+        var userIds = User.GetUserIds();
         var isSysAdmin = User.IsInRole("SysAdmin");
 
         var groups = isSysAdmin
             ? await _service.GetAllAsync()
-            : await _service.GetAllForUserAsync(userId);
+            : await _service.GetAllForUserAsync(userIds);
 
         return View(groups);
     }
@@ -44,7 +44,7 @@ public class GroupsController : Controller
     {
         await ValidateInstancesAsync(model.PrimaryInstanceId, SecondaryInstanceIds);
         if (!ModelState.IsValid) { await LoadInstanceLists(); return View(model); }
-        model.CreatedByUserId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
+        model.CreatedByUserId = User.GetUserId();
         var groupId = await _service.CreateAsync(model);
 
         // Default config
@@ -57,7 +57,7 @@ public class GroupsController : Controller
         // Auto-grant access to the creating user so they can manage this group
         if (!User.IsInRole("SysAdmin"))
         {
-            var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
+            var userId = User.GetUserId();
             await _userRepo.GrantGroupAccessAsync(userId, groupId);
         }
 
@@ -70,8 +70,8 @@ public class GroupsController : Controller
         // Access check for non-admin users
         if (!User.IsInRole("SysAdmin"))
         {
-            var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-            var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userId)).ToHashSet();
+            var userIds = User.GetUserIds();
+            var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userIds)).ToHashSet();
             if (!accessibleGroupIds.Contains(id))
                 return Forbid();
         }
@@ -90,8 +90,8 @@ public class GroupsController : Controller
         // Access check for non-admin users
         if (!User.IsInRole("SysAdmin"))
         {
-            var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-            var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userId)).ToHashSet();
+            var userIds = User.GetUserIds();
+            var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userIds)).ToHashSet();
             if (!accessibleGroupIds.Contains(model.GroupId))
                 return Forbid();
         }
@@ -123,8 +123,8 @@ public class GroupsController : Controller
         // Access check for non-admin users
         if (!User.IsInRole("SysAdmin"))
         {
-            var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-            var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userId)).ToHashSet();
+            var userIds = User.GetUserIds();
+            var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userIds)).ToHashSet();
             if (!accessibleGroupIds.Contains(id))
                 return Forbid();
         }
@@ -139,8 +139,8 @@ public class GroupsController : Controller
     {
         if (!User.IsInRole("SysAdmin"))
         {
-            var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-            var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userId)).ToHashSet();
+            var userIds = User.GetUserIds();
+            var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userIds)).ToHashSet();
             if (!accessibleGroupIds.Contains(id))
                 return Forbid();
         }
@@ -190,10 +190,10 @@ public class GroupsController : Controller
 
     private async Task<HashSet<int>> GetAccessibleInstanceIdsAsync()
     {
-        var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-        var instanceIds = new HashSet<int>(await _instanceService.GetIdsCreatedByAsync(userId));
+        var userIds = User.GetUserIds();
+        var instanceIds = new HashSet<int>(await _instanceService.GetIdsCreatedByAsync(userIds));
 
-        var groupIds = await _userRepo.GetAccessibleGroupIdsAsync(userId);
+        var groupIds = await _userRepo.GetAccessibleGroupIdsAsync(userIds);
         foreach (var groupId in groupIds)
         {
             var group = await _service.GetByIdAsync(groupId);

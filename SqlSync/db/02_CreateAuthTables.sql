@@ -19,9 +19,19 @@ BEGIN
                             CONSTRAINT CK_AppUsers_Role CHECK (Role IN ('SysAdmin','User')),
         IsActive            BIT NOT NULL DEFAULT 1,
         CreatedAt           DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
-        LastLoginAt         DATETIME2 NULL
+        LastLoginAt         DATETIME2 NULL,
+        WindowsSid          NVARCHAR(184) NULL,
+        IsWindowsGroup      BIT NOT NULL DEFAULT 0
     );
 END
+GO
+
+-- Migrate existing AppUsers: add the columns for Active Directory sign-in if missing.
+-- WindowsSid is set when the record is an AD user or group instead of a user with a password.
+IF COL_LENGTH('AppUsers', 'WindowsSid') IS NULL
+    ALTER TABLE AppUsers ADD WindowsSid NVARCHAR(184) NULL;
+IF COL_LENGTH('AppUsers', 'IsWindowsGroup') IS NULL
+    ALTER TABLE AppUsers ADD IsWindowsGroup BIT NOT NULL DEFAULT 0;
 GO
 
 -- ============================================================

@@ -1,8 +1,8 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SqlSync.Core.Interfaces;
 using SqlSync.Core.Models;
+using SqlSync.Web.Services;
 
 namespace SqlSync.Web.Controllers;
 
@@ -25,17 +25,17 @@ public class ReportsController : Controller
     public async Task<IActionResult> Index()
     {
         var configs = await _repo.GetAllConfigsAsync();
-        var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
+        var userIds = User.GetUserIds();
         var isSysAdmin = User.IsInRole("SysAdmin");
 
         var groups = isSysAdmin
             ? await _groupRepo.GetActiveAsync()
-            : await _groupRepo.GetActiveForUserAsync(userId);
+            : await _groupRepo.GetActiveForUserAsync(userIds);
 
         // Filter email configs to only the user's accessible groups
         if (!isSysAdmin)
         {
-            var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userId)).ToHashSet();
+            var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userIds)).ToHashSet();
             configs = configs.Where(c => accessibleGroupIds.Contains(c.GroupId));
         }
 
@@ -93,8 +93,8 @@ public class ReportsController : Controller
         // Filter email history to only the user's accessible groups
         if (!User.IsInRole("SysAdmin"))
         {
-            var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-            var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userId)).ToHashSet();
+            var userIds = User.GetUserIds();
+            var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userIds)).ToHashSet();
             history = history.Where(h => accessibleGroupIds.Contains(h.GroupId));
         }
 
@@ -103,8 +103,8 @@ public class ReportsController : Controller
 
     private async Task<bool> CanAccessGroupAsync(int groupId)
     {
-        var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-        var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userId)).ToHashSet();
+        var userIds = User.GetUserIds();
+        var accessibleGroupIds = (await _userRepo.GetAccessibleGroupIdsAsync(userIds)).ToHashSet();
         return accessibleGroupIds.Contains(groupId);
     }
 

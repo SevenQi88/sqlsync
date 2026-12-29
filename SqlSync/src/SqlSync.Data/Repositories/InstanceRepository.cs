@@ -41,12 +41,12 @@ public class InstanceRepository : IInstanceRepository
             SELECT SCOPE_IDENTITY();", instance);
     }
 
-    public async Task<IEnumerable<int>> GetIdsCreatedByAsync(int userId)
+    public async Task<IEnumerable<int>> GetIdsCreatedByAsync(int[] userIds)
     {
         using var conn = _factory.CreateCentralConnection();
         return await conn.QueryAsync<int>(
-            "SELECT InstanceId FROM SqlInstances WHERE CreatedByUserId = @UserId",
-            new { UserId = userId });
+            "SELECT InstanceId FROM SqlInstances WHERE CreatedByUserId IN @UserIds",
+            new { UserIds = userIds });
     }
 
     public async Task UpdateAsync(SqlInstance instance)

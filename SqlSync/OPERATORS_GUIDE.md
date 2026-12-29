@@ -65,6 +65,8 @@ Both share a central state database called `SqlSyncDb`.
 2. Enter username + password, optionally tick **Remember me** (cookie persists across browser restarts).
 3. Click **Sign In**.
 
+If AD sign-in is set up (see [Active Directory sign-in](#active-directory-sign-in)), step 2 is not needed: SqlSync detects your Windows account and signs you in when your account, or an AD group you belong to, is registered. If it is not, the sign-in page opens with a message, and you can use a username and password. To use a username and password instead, click **Logout** and sign in on the page that opens.
+
 ### Roles
 
 | Role | Capabilities |
@@ -74,11 +76,11 @@ Both share a central state database called `SqlSyncDb`.
 
 ### Changing your password
 
-Click **Change Password** in the sidebar footer → enter current → enter new (min 6 chars) → confirm.
+Click **Change Password** in the sidebar footer → enter current → enter new (min 6 chars) → confirm. AD users do not have this link, because their password is managed in Active Directory.
 
 ### Logging out
 
-Click **Logout** in the sidebar footer. Session cookies are also auto-expired after 8 hours of inactivity.
+Click **Logout** in the sidebar footer. Session cookies are also auto-expired after 8 hours of inactivity. For AD users the limit is 8 hours after signing in, and then their AD groups are checked again.
 
 ---
 
@@ -106,8 +108,10 @@ If you see the **⚠️ AG Role Mismatch(es) Detected!** banner, a failover may 
    - **Instance Name** — friendly identifier (e.g. `SQL-NODE1`)
    - **Description** — optional notes
    - **Role** — `Primary` or `Secondary`. *This must match the instance's actual AG role.*
-   - **Connection String** — server, optional `Database=master`, `TrustServerCertificate=True`
-   - **Password** — entered separately (not stored in plain text inside the connection string field)
+   - **Sign In to SQL Server With** — one of two ways:
+     - **SQL Server login**: enter the login after `User Id=` in the connection string, and its password in the **Password** box.
+     - **Windows account**: no login or password. The website and the Worker connect as the accounts they run under (in IIS, the app pool identity), and both need `sysadmin` or equivalent on that server. A Windows account or group name never works in `User Id=`.
+   - **Connection String** — filled in from the instance name. You can change it; the choice above only replaces the sign-in part.
    - **Active** — checked by default
 3. Click **Test Connection** to verify connectivity before saving.
 4. Click **Save**.
@@ -300,17 +304,52 @@ Add multiple rows if you want to notify separate teams (e.g. DBA on-call + manag
 2. Pick **Role**: `User` or `SysAdmin`.
 3. Click **Create User**.
 
+### Active Directory sign-in
+
+A registered AD user signs in with their Windows account. If an AD group is registered, all its members can, and they do not need a user of their own. Groups are usually easier to manage, because access then follows changes in AD.
+
+For a local test with `dotnet run`, no IIS setting is needed: the website asks for the Windows account itself.
+
+**Set up the web server once:**
+
+1. The server must be joined to the domain.
+2. If you are updating from an earlier version, run `db/02_CreateAuthTables.sql` again on the central database. It adds the columns for AD sign-in and keeps all existing data. Run it before you update the website, because adding any user needs those columns.
+3. Install and turn on Windows Authentication, and keep Anonymous Authentication on. In PowerShell as Administrator, with your own site name:
+
+   ```powershell
+   Install-WindowsFeature Web-Windows-Auth
+   & "$env:windir\System32\inetsrv\appcmd.exe" set config "SqlSync" -section:system.webServer/security/authentication/windowsAuthentication /enabled:true /commit:apphost
+   & "$env:windir\System32\inetsrv\appcmd.exe" set config "SqlSync" -section:system.webServer/security/authentication/anonymousAuthentication /enabled:true /commit:apphost
+   ```
+
+4. Make sure browsers treat the SqlSync address as a **Local intranet** site, for example through Group Policy. Otherwise the browser asks for the Windows username and password. If the user cancels, the normal sign-in page is shown.
+
+**Register a user or group:**
+
+1. **Add AD User or Group** → enter the name as `DOMAIN\User` or `DOMAIN\Group`, a Display Name and a **Role**.
+2. Click **Add**. SqlSync looks the name up in Active Directory and refuses names it cannot find and built-in groups such as `BUILTIN\Users`.
+3. For the `User` role, tick the sync groups that the user or the group's members may use.
+
+**How it works:**
+
+- Members of groups inside the registered group are included.
+- Someone who matches several records, for example their own and a group's, gets the highest role and the sync groups of all of them. To block one person completely, also remove them from every registered group.
+- A sync group created by an AD user is given to their own record. If they have none, it is given to their AD group, so every member can use it.
+- Deactivating a group or changing its role takes effect on the next click. Adding or removing someone in AD takes effect the next time they sign in to SqlSync. Windows itself may need them to sign out and in again first.
+- Keep at least one SysAdmin with a password, in case Active Directory is unavailable.
+- Avoid registering very large groups such as `Domain Users`, especially as SysAdmin.
+
 ### Edit a user
 
 1. Click **Edit** next to a user.
 2. Modify Display Name, Role, Active.
 3. **Assign Sync Group Access**: tick the groups this user should see and operate on. *(SysAdmin users always see all groups regardless.)*
-4. Optionally **Reset Password** (leave blank to keep current).
+4. Optionally **Reset Password** (leave blank to keep current). AD users and groups have no password here.
 5. Save Changes.
 
 ### Deactivate / delete
 
-- Deactivating preserves the account but blocks login. A signed-in user is signed out on their next click, and the same applies when their role changes. You cannot deactivate your own account.
+- Deactivating preserves the account but blocks login. A signed-in user is signed out on their next click, and the same applies when their role changes. You cannot deactivate your own account, or an AD group you signed in with.
 - Deleting is permanent. Group access rows are cascade-deleted.
 
 ---

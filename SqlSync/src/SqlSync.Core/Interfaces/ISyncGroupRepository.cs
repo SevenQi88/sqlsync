@@ -21,6 +21,6 @@ public interface ISyncGroupRepository
     Task SaveConfigurationAsync(SyncConfiguration config);
 
     Task<bool> IsInstanceInSyncGroupAsync(int instanceId);
-    Task<IEnumerable<SyncGroup>> GetAllForUserAsync(int userId);
-    Task<IEnumerable<SyncGroup>> GetActiveForUserAsync(int userId);
+    Task<IEnumerable<SyncGroup>> GetAllForUserAsync(int[] userIds);
+    Task<IEnumerable<SyncGroup>> GetActiveForUserAsync(int[] userIds);
 }

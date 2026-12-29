@@ -4,16 +4,20 @@
     var history = ViewBag.RecentHistory as IEnumerable<SqlSync.Core.Models.SyncHistory> ?? new List<SqlSync.Core.Models.SyncHistory>();
     var roleStatuses = ViewBag.RoleStatuses as List<SqlSync.Core.DTOs.AgRoleStatus> ?? new List<SqlSync.Core.DTOs.AgRoleStatus>();
     int mismatchCount = ViewBag.MismatchCount ?? 0;
+    var isSysAdmin = User.IsInRole("SysAdmin");
 }
 
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h2><i class="bi bi-speedometer2"></i> Dashboard</h2>
-    <form asp-controller="Instances" asp-action="CheckRoles" method="post">
-        @Html.AntiForgeryToken()
-        <button class="btn btn-outline-secondary btn-sm">
-            <i class="bi bi-arrow-clockwise"></i> Re-check AG Roles
-        </button>
-    </form>
+    @if (isSysAdmin)
+    {
+        <form asp-controller="Instances" asp-action="CheckRoles" method="post">
+            @Html.AntiForgeryToken()
+            <button class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-arrow-clockwise"></i> Re-check AG Roles
+            </button>
+        </form>
+    }
 </div>
 
 @if (mismatchCount > 0)
@@ -23,7 +27,10 @@
         <div>
             <strong>⚠️ @mismatchCount AG Role Mismatch(es) Detected!</strong>
             A failover may have occurred. Sync is suspended for affected groups.
-            <a asp-controller="Instances" asp-action="Mismatches" class="alert-link ms-2">View Mismatch Log →</a>
+            @if (isSysAdmin)
+            {
+                <a asp-controller="Instances" asp-action="Mismatches" class="alert-link ms-2">View Mismatch Log →</a>
+            }
         </div>
     </div>
 }
@@ -85,7 +92,7 @@
                                 <span class="badge bg-@r.BadgeClass">@r.BadgeText</span>
                             </td>
                             <td>
-                                @if (r.IsMismatch)
+                                @if (r.IsMismatch && isSysAdmin)
                                 {
                                     <form asp-controller="Instances" asp-action="FixRole" asp-route-id="@r.InstanceId" method="post" class="d-inline"
                                           onsubmit="return confirm('Update configured role to match actual AG role?')">

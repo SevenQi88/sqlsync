@@ -1,10 +1,10 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SqlSync.Core.Interfaces;
 using SqlSync.Core.Models;
 using SqlSync.Core.Services;
 using SqlSync.Web.Models;
+using SqlSync.Web.Services;
 
 namespace SqlSync.Web.Controllers;
 
@@ -14,17 +14,20 @@ public class UsersController : Controller
     private readonly IUserRepository _userRepo;
     private readonly ISyncGroupRepository _groupRepo;
     private readonly AuthService _auth;
+    private readonly WindowsSignIn _windows;
 
-    public UsersController(IUserRepository userRepo, ISyncGroupRepository groupRepo, AuthService auth)
+    public UsersController(IUserRepository userRepo, ISyncGroupRepository groupRepo, AuthService auth, WindowsSignIn windows)
     {
         _userRepo = userRepo;
         _groupRepo = groupRepo;
         _auth = auth;
+        _windows = windows;
     }
 
     public async Task<IActionResult> Index()
     {
         var users = await _userRepo.GetAllAsync();
+        ViewBag.WindowsSignInOff = !_windows.IsEnabled && users.Any(u => u.IsWindows && u.IsActive);
         return View(users);
     }
 
@@ -55,6 +58,40 @@ public class UsersController : Controller
         return RedirectToAction(nameof(Index));
     }
 
+    public IActionResult CreateAdAccount() => View(new CreateAdAccountViewModel());
+
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> CreateAdAccount(CreateAdAccountViewModel model)
+    {
+        if (!ModelState.IsValid) return View(model);
+
+        string name, sid;
+        bool isGroup;
+        try
+        {
+            (name, sid, isGroup) = WindowsAccountLookup.Find(model.AccountName.Trim());
+        }
+        catch (InvalidOperationException ex)
+        {
+            ModelState.AddModelError(nameof(model.AccountName), ex.Message);
+            return View(model);
+        }
+
+        if (name.Length > 100)
+            ModelState.AddModelError(nameof(model.AccountName), $"The name '{name}' is longer than 100 characters.");
+        else if ((await _userRepo.GetAllAsync()).Any(u => u.WindowsSid == sid || string.Equals(u.Username, name, StringComparison.OrdinalIgnoreCase)))
+            ModelState.AddModelError(nameof(model.AccountName), $"'{name}' is already registered.");
+        if (!ModelState.IsValid) return View(model);
+
+        var userId = await _userRepo.CreateAsync(new AppUser
+        {
+            Username = name, DisplayName = model.DisplayName, Role = model.Role, WindowsSid = sid, IsWindowsGroup = isGroup
+        });
+        TempData["Success"] = $"AD {(isGroup ? "group" : "user")} '{name}' registered.";
+        // A record with the User role sees nothing until sync groups are chosen.
+        return model.Role == AppUser.SysAdmin ? RedirectToAction(nameof(Index)) : RedirectToAction(nameof(Edit), new { id = userId });
+    }
+
     public async Task<IActionResult> Edit(int id)
     {
         var user = await _userRepo.GetByIdAsync(id);
@@ -73,6 +110,8 @@ public class UsersController : Controller
             DisplayName = user.DisplayName,
             Role = user.Role,
             IsActive = user.IsActive,
+            IsWindows = user.IsWindows,
+            IsWindowsGroup = user.IsWindowsGroup,
             GroupIds = userAccess.Select(a => a.GroupId).ToArray()
         };
         return View(vm);
@@ -81,6 +120,11 @@ public class UsersController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> Edit(EditUserViewModel model)
     {
+        var user = await _userRepo.GetByIdAsync(model.UserId);
+        if (user == null) return NotFound();
+        model.IsWindows = user.IsWindows;
+        model.IsWindowsGroup = user.IsWindowsGroup;
+
         if (!ModelState.IsValid)
         {
             var allGroups = await _groupRepo.GetAllAsync();
@@ -89,14 +133,16 @@ public class UsersController : Controller
             return View(model);
         }
 
-        var user = await _userRepo.GetByIdAsync(model.UserId);
-        if (user == null) return NotFound();
-
-        // Prevent SysAdmin from demoting themselves
-        var currentUserId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-        if (user.UserId == currentUserId && model.Role != "SysAdmin")
+        // Prevent SysAdmin from locking themselves out
+        if (User.GetUserIds().Contains(user.UserId))
         {
-            ModelState.AddModelError("Role", "You cannot remove your own SysAdmin role.");
+            if (user.Role == AppUser.SysAdmin && model.Role != AppUser.SysAdmin)
+                ModelState.AddModelError("Role", "You cannot remove your own SysAdmin role.");
+            if (!model.IsActive)
+                ModelState.AddModelError("IsActive", "You cannot deactivate your own account or an AD group you signed in with.");
+        }
+        if (!ModelState.IsValid)
+        {
             ViewBag.AllGroups = await _groupRepo.GetAllAsync();
             ViewBag.UserAccess = model.GroupIds?.ToHashSet() ?? new HashSet<int>();
             return View(model);
@@ -111,7 +157,7 @@ public class UsersController : Controller
         await _userRepo.ReplaceGroupAccessAsync(model.UserId, model.GroupIds ?? Array.Empty<int>());
 
         // Reset password if provided
-        if (!string.IsNullOrWhiteSpace(model.NewPassword))
+        if (!user.IsWindows && !string.IsNullOrWhiteSpace(model.NewPassword))
         {
             await _userRepo.UpdatePasswordAsync(model.UserId, _auth.HashPassword(model.NewPassword));
         }
@@ -123,10 +169,9 @@ public class UsersController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> Delete(int id)
     {
-        var currentUserId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-        if (id == currentUserId)
+        if (User.GetUserIds().Contains(id))
         {
-            TempData["Error"] = "You cannot delete your own account.";
+            TempData["Error"] = "You cannot deactivate your own account or an AD group you signed in with.";
             return RedirectToAction(nameof(Index));
         }
 

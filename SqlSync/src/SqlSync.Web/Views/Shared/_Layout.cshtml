@@ -35,9 +35,12 @@
                 </a>
             </div>
             <div class="nav-group nav-group-sync">
-                <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString()=="Instances"?"active":"")" asp-controller="Instances" asp-action="Index">
-                    <i class="bi bi-server"></i> Instances
-                </a>
+                @if (User.IsInRole("SysAdmin"))
+                {
+                    <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString()=="Instances"?"active":"")" asp-controller="Instances" asp-action="Index">
+                        <i class="bi bi-server"></i> Instances
+                    </a>
+                }
                 <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString()=="Groups"?"active":"")" asp-controller="Groups" asp-action="Index">
                     <i class="bi bi-collection"></i> Sync Groups
                 </a>
@@ -49,11 +52,11 @@
                 <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString()=="Reports"?"active":"")" asp-controller="Reports" asp-action="Index">
                     <i class="bi bi-envelope"></i> Email Reports
                 </a>
-                <a class="nav-link" asp-controller="Instances" asp-action="Mismatches">
-                    <i class="bi bi-exclamation-triangle"></i> Mismatch Log
-                </a>
                 @if (User.IsInRole("SysAdmin"))
                 {
+                    <a class="nav-link" asp-controller="Instances" asp-action="Mismatches">
+                        <i class="bi bi-exclamation-triangle"></i> Mismatch Log
+                    </a>
                     <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString()=="MismatchAlerts"?"active":"")" asp-controller="MismatchAlerts" asp-action="Index">
                         <i class="bi bi-bell"></i> Mismatch Alerts
                     </a>
@@ -74,8 +77,11 @@
                 <span class="badge bg-secondary">@User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value</span>
             </small>
             <div class="mt-1">
-                <a asp-controller="Account" asp-action="ChangePassword" class="text-light small text-decoration-none">Change Password</a>
-                <span class="text-muted mx-1">|</span>
+                @if (!SqlSync.Web.Services.UserClaims.IsWindowsUser(User))
+                {
+                    <a asp-controller="Account" asp-action="ChangePassword" class="text-light small text-decoration-none">Change Password</a>
+                    <span class="text-muted mx-1">|</span>
+                }
                 <form asp-controller="Account" asp-action="Logout" method="post" class="d-inline">
                     @Html.AntiForgeryToken()
                     <button type="submit" class="btn btn-link text-light small p-0 text-decoration-none">Logout</button>

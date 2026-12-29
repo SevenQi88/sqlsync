@@ -85,17 +85,16 @@ public class SyncHistoryRepository : ISyncHistoryRepository
             new { HistoryId = historyId });
     }
 
-    public async Task<IEnumerable<SyncHistory>> GetRecentForUserAsync(int userId, int count = 50)
+    public async Task<IEnumerable<SyncHistory>> GetRecentForUserAsync(int[] userIds, int count = 50)
     {
         using var conn = _factory.CreateCentralConnection();
         return await conn.QueryAsync<SyncHistory>(@"
             SELECT TOP (@Count) h.*, g.GroupName
             FROM SyncHistory h
             JOIN SyncGroups g ON h.GroupId = g.GroupId
-            JOIN UserSyncGroupAccess a ON g.GroupId = a.GroupId
-            WHERE a.UserId = @UserId
+            WHERE h.GroupId IN (SELECT GroupId FROM UserSyncGroupAccess WHERE UserId IN @UserIds)
             ORDER BY h.StartedAt DESC",
-            new { UserId = userId, Count = count });
+            new { UserIds = userIds, Count = count });
     }
 
     public async Task<int> PurgeAsync(int olderThanDays)

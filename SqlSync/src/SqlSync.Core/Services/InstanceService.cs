@@ -17,7 +17,7 @@ public class InstanceService
     public Task DeleteAsync(int id) => _repo.DeleteAsync(id);
     public Task HardDeleteAsync(int id) => _repo.HardDeleteAsync(id);
     public Task UpdateRoleAsync(int id, string role) => _repo.UpdateRoleAsync(id, role);
-    public Task<IEnumerable<int>> GetIdsCreatedByAsync(int userId) => _repo.GetIdsCreatedByAsync(userId);
+    public Task<IEnumerable<int>> GetIdsCreatedByAsync(int[] userIds) => _repo.GetIdsCreatedByAsync(userIds);
 
     public async Task<(bool Success, string Error)> TestConnectionAsync(string connectionString)
     {

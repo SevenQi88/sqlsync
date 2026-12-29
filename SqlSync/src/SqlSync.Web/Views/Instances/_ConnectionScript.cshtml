@@ -1,0 +1,76 @@
+@model SqlSync.Core.Models.SqlInstance
+<script>
+(function () {
+    const isNew = @(Model.InstanceId == 0 ? "true" : "false");
+    const name = document.querySelector('[name="InstanceName"]');
+    const cs = document.querySelector('[name="ConnectionString"]');
+    const password = document.getElementById('newPassword');
+    const sqlChoice = document.getElementById('signInSql');
+    const windowsChoice = document.getElementById('signInWindows');
+    const windowsKey = /^\s*(integrated security|trusted_connection)\s*=/i;
+    const loginKey = /^\s*(user id|uid|user)\s*=/i;
+    const passwordKey = /^\s*(password|pwd)\s*=/i;
+    let login = 'User Id=';
+    let filledIn = '';   // The string this page wrote itself. It is replaced only while nobody has changed it.
+
+    // Splits at semicolons, except inside quoted values.
+    const parts = text => text.match(/[^;=]+=(?:\s*"(?:[^"]|"")*"|\s*'(?:[^']|'')*'|[^;]*)/g) || [];
+    const usesWindows = text => parts(text).some(p => windowsKey.test(p) && /=\s*(true|yes|sspi)\s*$/i.test(p));
+
+    function show() {
+        document.getElementById('windowsHelp').classList.toggle('d-none', !windowsChoice.checked);
+        document.getElementById('passwordField').classList.toggle('d-none', windowsChoice.checked);
+        if (windowsChoice.checked) password.value = '';
+    }
+
+    // Rewrites only the sign-in part, so other options in the string are kept.
+    function setSignIn() {
+        const all = parts(cs.value);
+        const oldLogin = all.find(p => loginKey.test(p));
+        if (oldLogin) login = oldLogin.trim();
+        const rest = all.filter(p => !windowsKey.test(p) && !loginKey.test(p) && !(windowsChoice.checked && passwordKey.test(p)));
+        rest.splice(2, 0, windowsChoice.checked ? 'Integrated Security=True' : login);
+        cs.value = rest.map(p => p.trim()).join(';');
+    }
+
+    function fillIn() {
+        if (!isNew || (cs.value !== '' && cs.value !== filledIn)) return false;
+        const server = name.value.trim();
+        filledIn = 'Server=' + server + ';Database=master;'
+            + (windowsChoice.checked ? 'Integrated Security=True' : login) + ';TrustServerCertificate=True';
+        cs.value = filledIn;
+        return true;
+    }
+
+    function choose() {
+        if (!fillIn()) setSignIn();
+        show();
+    }
+
+    sqlChoice.addEventListener('change', choose);
+    windowsChoice.addEventListener('change', choose);
+    name.addEventListener('input', fillIn);
+    // A typed or pasted string decides the choice.
+    cs.addEventListener('input', function () {
+        if (cs.value !== '') (usesWindows(cs.value) ? windowsChoice : sqlChoice).checked = true;
+        show();
+    });
+    (usesWindows(cs.value) ? windowsChoice : sqlChoice).checked = true;
+    show();
+    fillIn();
+
+    document.getElementById('testConnBtn').addEventListener('click', function () {
+        const result = document.getElementById('testConnResult');
+        result.textContent = 'Testing...';
+        result.className = 'ms-2 small';
+        fetch('@Url.Action("TestConnection")', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ connectionString: cs.value, password: password.value })
+        }).then(r => r.json()).then(d => {
+            result.textContent = d.message;
+            result.className = 'ms-2 small ' + (d.success ? 'text-success' : 'text-danger');
+        });
+    });
+})();
+</script>

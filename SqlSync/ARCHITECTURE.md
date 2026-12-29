@@ -118,7 +118,7 @@ Pure domain library — no I/O, no SQL, no web.
 - Service contracts: `IEmailReportService`, `IAgRoleCheckService`, `ISyncModule`
 
 **Services**
-- `AuthService` — bcrypt password hashing, credential validation, default `admin` account seeding
+- `AuthService` — bcrypt password hashing, credential validation, matching Windows accounts to registered AD users and groups, default `admin` account seeding
 - `InstanceService`, `SyncGroupService` — domain logic that doesn't fit in a repository
 
 ### 4.2 SqlSync.Data
@@ -190,6 +190,7 @@ ASP.NET Core MVC application. Cookie auth, DI-wired services, built-in .NET logg
   - `User.IsInRole("SysAdmin")` → unrestricted
   - Otherwise → `CanAccessGroupAsync(groupId)` checks `UserSyncGroupAccess`. Creating or editing a group also checks that the user may use every selected instance.
 - `SessionValidator` checks the cookie against `AppUsers` on every request, so deactivating a user or changing their role takes effect at once.
+- `WindowsSignIn` tells whether AD sign-in can be used, `WindowsAccountLookup` finds the SID of a user or group by name, and `UserClaims` returns the ids of the `AppUsers` records behind the current user.
 
 ### 4.5 SqlSync.WorkerService
 
@@ -340,6 +341,8 @@ erDiagram
         nvarchar PasswordHash
         nvarchar Role
         bit IsActive
+        nvarchar WindowsSid "set for an AD user or group"
+        bit IsWindowsGroup
     }
     UserSyncGroupAccess {
         int AccessId PK
@@ -386,6 +389,10 @@ Each table has a clustered index on its primary key. `db/01_CreateCentralDb.sql`
 - **Cookie authentication**. `Program.cs` configures `AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)` with 8-hour sliding expiration and login path `/Account/Login`.
 - **DataProtection keys** are persisted to `C:\SqlSync\keys` (overridable via `DataProtection:KeyPath` setting) and tagged with application name `SqlSync`, so cookies survive app pool recycles and continue to validate after the host restarts.
 - **Passwords** are stored as bcrypt hashes (work factor 12) in `AppUsers.PasswordHash`.
+- **Active Directory** sign-in uses Windows Authentication in IIS. Without IIS (`dotnet run`), the website asks for the Windows account itself (`Microsoft.AspNetCore.Authentication.Negotiate`), over HTTP/1.1 only. An AD user or group is an `AppUsers` row with `WindowsSid` set and no password hash; `IsWindowsGroup` tells which. The login page redirects to `/Account/WindowsLogin` when Windows Authentication is on. If no active row matches, it redirects back to the login page with a notice.
+  - That action compares the SIDs of the Windows account and its groups with the registered ones, then issues the same cookie, with one `WindowsRecordId` claim for each matching row. Access is the combination of all of them.
+  - The cookie lasts 8 hours without sliding, so AD group changes are picked up.
+  - `IISServerOptions.AutomaticAuthentication` is off, so a Windows account alone never counts as signed in.
 
 ### Login flow
 
@@ -400,6 +407,16 @@ sequenceDiagram
     User->>Browser: navigates to /
     Browser->>Web: GET /  (no auth cookie)
     Web-->>Browser: 302 → /Account/Login
+    opt Windows Authentication is on
+        Web-->>Browser: 302 → /Account/WindowsLogin
+        Browser->>Web: Windows account
+        Web->>Auth: SignInWithWindowsAsync(SIDs)
+        alt account or one of its groups is registered
+            Web->>Browser: Set-Cookie  +  302 → / (signed in)
+        else not registered
+            Web-->>Browser: 302 → /Account/Login with a notice
+        end
+    end
     User->>Browser: enters credentials
     Browser->>Web: POST /Account/Login
     Web->>Auth: ValidateCredentialsAsync(user, pass)
@@ -422,9 +439,9 @@ On every web app startup, `Program.cs` calls `AuthService.SeedDefaultAdminAsync`
 | Role | Capabilities |
 |---|---|
 | **`SysAdmin`** | Everything: register instances, create/delete groups, manage users, purge history |
-| **`User`** | Only sees and operates on sync groups in `UserSyncGroupAccess` for their `UserId`. Can validate, sync, view history for those groups. Cannot manage other users or registered instances. |
+| **`User`** | Only sees and operates on sync groups in `UserSyncGroupAccess` for their `UserId`, or for the AD records they signed in with. Can validate, sync, view history for those groups. Cannot manage other users or registered instances. |
 
-The two-track authorization pattern recurs in every controller:
+`InstancesController`, `UsersController` and `MismatchAlertsController` are SysAdmin-only. The other controllers use this two-track pattern:
 
 ```csharp
 if (!User.IsInRole("SysAdmin") && !await CanAccessGroupAsync(groupId))

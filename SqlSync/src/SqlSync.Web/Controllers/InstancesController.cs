@@ -1,29 +1,28 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SqlSync.Core.Helpers;
 using SqlSync.Core.Interfaces;
 using SqlSync.Core.Models;
 using SqlSync.Core.Services;
+using SqlSync.Web.Services;
 
 namespace SqlSync.Web.Controllers;
 
-[Authorize]
+// SysAdmin only: a connection can use the Windows account of the website, which may be sysadmin on many servers.
+[Authorize(Roles = "SysAdmin")]
 public class InstancesController : Controller
 {
     private readonly InstanceService _service;
     private readonly IAgRoleCheckService _roleCheck;
     private readonly IAgRoleMismatchRepository _mismatchRepo;
     private readonly ISyncGroupRepository _syncGroupRepo;
-    private readonly IUserRepository _userRepo;
 
-    public InstancesController(InstanceService service, IAgRoleCheckService roleCheck, IAgRoleMismatchRepository mismatchRepo, ISyncGroupRepository syncGroupRepo, IUserRepository userRepo)
+    public InstancesController(InstanceService service, IAgRoleCheckService roleCheck, IAgRoleMismatchRepository mismatchRepo, ISyncGroupRepository syncGroupRepo)
     {
         _service = service;
         _roleCheck = roleCheck;
         _mismatchRepo = mismatchRepo;
         _syncGroupRepo = syncGroupRepo;
-        _userRepo = userRepo;
     }
 
     public async Task<IActionResult> Index()
@@ -32,14 +31,6 @@ public class InstancesController : Controller
         var roleStatuses = await _roleCheck.CheckAllInstanceRolesAsync();
 
         var instanceList = instances.ToList();
-
-        // Filter instances to only those in the user's assigned groups
-        if (!User.IsInRole("SysAdmin"))
-        {
-            var accessibleInstanceIds = await GetAccessibleInstanceIdsAsync();
-            instanceList = instanceList.Where(i => accessibleInstanceIds.Contains(i.InstanceId)).ToList();
-            roleStatuses = roleStatuses.Where(r => accessibleInstanceIds.Contains(r.InstanceId)).ToList();
-        }
 
         ViewBag.RoleStatuses = roleStatuses.ToDictionary(r => r.InstanceId);
 
@@ -54,18 +45,15 @@ public class InstancesController : Controller
         return View(instanceList);
     }
 
-    public IActionResult Create() => View(new SqlInstance
-    {
-        ConnectionString = "Server=;Database=master;User Id=;TrustServerCertificate=True;"
-    });
+    public IActionResult Create() => View(new SqlInstance());
 
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> Create(SqlInstance model, string? newPassword)
     {
         if (!ModelState.IsValid) return View(model);
-        if (!TrySetPassword(model, newPassword)) return View(model);
+        if (!TrySetPassword(model, newPassword) || !CheckMistakes(model)) return View(model);
         model.UpdatedAt = model.CreatedAt = DateTime.Now;
-        model.CreatedByUserId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
+        model.CreatedByUserId = User.GetUserId();
         await _service.CreateAsync(model);
         TempData["Success"] = "Instance created successfully.";
         return RedirectToAction(nameof(Index));
@@ -73,9 +61,6 @@ public class InstancesController : Controller
 
     public async Task<IActionResult> Edit(int id)
     {
-        if (!User.IsInRole("SysAdmin") && !await CanAccessInstanceAsync(id))
-            return Forbid();
-
         var instance = await _service.GetByIdAsync(id);
         if (instance == null) return NotFound();
         instance.ConnectionString = SplitPassword(instance.ConnectionString).ConnectionString;
@@ -86,9 +71,6 @@ public class InstancesController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> Edit(SqlInstance model, string? newPassword)
     {
-        if (!User.IsInRole("SysAdmin") && !await CanAccessInstanceAsync(model.InstanceId))
-            return Forbid();
-
         var inSyncGroup = await _syncGroupRepo.IsInstanceInSyncGroupAsync(model.InstanceId);
         ViewBag.InSyncGroup = inSyncGroup;
         if (!ModelState.IsValid) return View(model);
@@ -109,6 +91,7 @@ public class InstancesController : Controller
             ModelState.AddModelError("ConnectionString", "The connection string is not valid.");
             return View(model);
         }
+        if (!CheckMistakes(model)) return View(model);
         model.UpdatedAt = DateTime.Now;
         await _service.UpdateAsync(model);
         TempData["Success"] = "Instance updated successfully.";
@@ -118,9 +101,6 @@ public class InstancesController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> Delete(int id)
     {
-        if (!User.IsInRole("SysAdmin") && !await CanAccessInstanceAsync(id))
-            return Forbid();
-
         if (await _syncGroupRepo.IsInstanceInSyncGroupAsync(id))
         {
             TempData["Error"] = "Cannot deactivate an instance that belongs to a Sync Group. Remove it from all Sync Groups first.";
@@ -134,9 +114,6 @@ public class InstancesController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> HardDelete(int id)
     {
-        if (!User.IsInRole("SysAdmin") && !await CanAccessInstanceAsync(id))
-            return Forbid();
-
         var instance = await _service.GetByIdAsync(id);
         if (instance == null) return NotFound();
         if (instance.IsActive)
@@ -158,11 +135,25 @@ public class InstancesController : Controller
     public async Task<IActionResult> TestConnection([FromBody] TestConnectionRequest request)
     {
         string cs;
-        try { cs = ConnectionStringPassword.Inject(request.ConnectionString, request.Password); }
+        try
+        {
+            cs = ConnectionStringPassword.Inject(request.ConnectionString, request.Password);
+            if (ConnectionStringPassword.FindMistake(cs) is { } mistake) return Json(new { success = false, message = mistake });
+        }
         catch (ArgumentException ex) { return Json(new { success = false, message = ex.Message }); }
 
         var (ok, error) = await _service.TestConnectionAsync(cs);
         return Json(new { success = ok, message = ok ? "Connection successful!" : error });
+    }
+
+    // Call after TrySetPassword. The string then holds the password, so it is removed before the form is shown again.
+    private bool CheckMistakes(SqlInstance model)
+    {
+        if (ConnectionStringPassword.FindMistake(model.ConnectionString) is not { } mistake) return true;
+        model.ConnectionString = ConnectionStringPassword.Strip(model.ConnectionString);
+        ModelState.Remove("ConnectionString");
+        ModelState.AddModelError("ConnectionString", mistake);
+        return false;
     }
 
     // Sets the password on the posted connection string; a malformed string becomes a form error.
@@ -198,9 +189,6 @@ public class InstancesController : Controller
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> FixRole(int id)
     {
-        if (!User.IsInRole("SysAdmin") && !await CanAccessInstanceAsync(id))
-            return Forbid();
-
         var status = (await _roleCheck.CheckAllInstanceRolesAsync()).FirstOrDefault(r => r.InstanceId == id);
         // RESOLVING and similar states are temporary, so they must not be saved as a role.
         if (status?.ActualAgRole is not { } role
@@ -230,12 +218,6 @@ public class InstancesController : Controller
         {
             var mismatches = await _mismatchRepo.GetAllAsync(200);
 
-            if (!User.IsInRole("SysAdmin"))
-            {
-                var accessibleInstanceIds = await GetAccessibleInstanceIdsAsync();
-                mismatches = mismatches.Where(m => accessibleInstanceIds.Contains(m.InstanceId)).ToList();
-            }
-
             return View(mismatches);
         }
         catch (Exception ex)
@@ -250,8 +232,8 @@ public class InstancesController : Controller
         }
     }
 
-    // POST: /Instances/PurgeMismatches — delete resolved mismatch rows older than N days (SysAdmin only).
-    [HttpPost, ValidateAntiForgeryToken, Authorize(Roles = "SysAdmin")]
+    // POST: /Instances/PurgeMismatches — delete resolved mismatch rows older than N days.
+    [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> PurgeMismatches(int days)
     {
         if (days < 1) days = 1;
@@ -265,30 +247,6 @@ public class InstancesController : Controller
             TempData["Error"] = $"Purge failed: {ex.Message}";
         }
         return RedirectToAction(nameof(Mismatches));
-    }
-
-    private async Task<HashSet<int>> GetAccessibleInstanceIdsAsync()
-    {
-        var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-        var instanceIds = new HashSet<int>(await _service.GetIdsCreatedByAsync(userId));
-
-        var groupIds = await _userRepo.GetAccessibleGroupIdsAsync(userId);
-        foreach (var groupId in groupIds)
-        {
-            var group = await _syncGroupRepo.GetByIdAsync(groupId);
-            if (group == null) continue;
-            instanceIds.Add(group.PrimaryInstanceId);
-            var members = await _syncGroupRepo.GetMembersAsync(groupId);
-            foreach (var m in members)
-                instanceIds.Add(m.SecondaryInstanceId);
-        }
-        return instanceIds;
-    }
-
-    private async Task<bool> CanAccessInstanceAsync(int instanceId)
-    {
-        var accessibleInstanceIds = await GetAccessibleInstanceIdsAsync();
-        return accessibleInstanceIds.Contains(instanceId);
     }
 }
 

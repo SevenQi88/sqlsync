@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using SqlSync.Core.Interfaces;
+using SqlSync.Core.Models;
 
 namespace SqlSync.Web.Services;
 
@@ -14,10 +15,13 @@ public static class SessionValidator
         var services = context.HttpContext.RequestServices;
         try
         {
-            var user = int.TryParse(context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)
-                ? await services.GetRequiredService<IUserRepository>().GetByIdAsync(userId)
-                : null;
-            if (user is { IsActive: true } && context.Principal!.IsInRole(user.Role)) return;
+            if (context.Principal?.FindFirst(ClaimTypes.NameIdentifier) != null)
+            {
+                // For a Windows user every record they came in with must still be active.
+                var userIds = context.Principal.GetUserIds();
+                var users = (await services.GetRequiredService<IUserRepository>().GetActiveByIdsAsync(userIds)).ToList();
+                if (users.Count == userIds.Length && context.Principal.IsInRole(AppUser.HighestRole(users))) return;
+            }
         }
         catch (Exception ex)
         {
