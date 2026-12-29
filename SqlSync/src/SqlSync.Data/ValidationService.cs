@@ -46,6 +46,7 @@ public class ValidationService
 
             results.AddRange(await ValidateLoginsAsync(primary, secondary, excludedLogins));
             results.AddRange(await ValidateRolesAsync(primary, secondary, excludedLogins));
+            results.AddRange(await ValidatePermissionsAsync(primary, secondary, excludedLogins));
             results.AddRange(await ValidateJobsAsync(primary, secondary, excludedJobs));
             results.AddRange(await ValidateOperatorsAsync(primary, secondary));
             results.AddRange(await ValidateLinkedServersAsync(primary, secondary));
@@ -226,6 +227,44 @@ public class ValidationService
         catch (Exception ex)
         {
             results.Add(new ValidationResult { ObjectType = "ServerRole", ObjectName = "ERROR", Status = "Error", Detail = ex.Message, TargetInstance = secondary.InstanceName });
+        }
+        return results;
+    }
+
+    private static async Task<List<ValidationResult>> ValidatePermissionsAsync(SqlInstance primary, SqlInstance secondary, HashSet<string> excludes)
+    {
+        var results = new List<ValidationResult>();
+        try
+        {
+            using var primConn = new SqlConnection(primary.ConnectionString);
+            using var secConn = new SqlConnection(secondary.ConnectionString);
+
+            var comparisons = ServerPermissions.Compare(
+                await ServerPermissions.ReadAsync(primConn), await ServerPermissions.ReadAsync(secConn), excludes);
+
+            foreach (var item in comparisons)
+            {
+                // Every login has CONNECT SQL, so it is only worth a line when it differs.
+                if (item.InSync && item.Permission.Permission == "CONNECT SQL") continue;
+
+                var detail = item.Permission.Describe();
+                if (!item.InSync && item.Blocked != null) detail += $" ({item.Blocked})";
+                else if (!item.InSync && item.Current != null)
+                    detail += $" (secondary has {(item.Permission with { State = item.Current }).Describe()})";
+
+                results.Add(new ValidationResult
+                {
+                    ObjectType = "Permission",
+                    ObjectName = item.Permission.Grantee,
+                    Status = item.InSync ? "InSync" : item.Current == null ? "Missing" : "Differs",
+                    Detail = detail,
+                    TargetInstance = secondary.InstanceName
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            results.Add(new ValidationResult { ObjectType = "Permission", ObjectName = "ERROR", Status = "Error", Detail = ex.Message, TargetInstance = secondary.InstanceName });
         }
         return results;
     }

@@ -48,6 +48,23 @@ public class SyncOrchestrator
 
         overallResult.GroupName = group.GroupName;
 
+        var primaryInstance = await _instanceRepo.GetByIdAsync(group.PrimaryInstanceId);
+        var source = primaryInstance is { Role: "Primary" }
+            ? await _probe(primaryInstance.ConnectionString, "Primary")
+            : null;
+
+        // Servers outside an availability group are only synced by hand. This is their normal state, so it is
+        // logged but not added to the history on every interval.
+        var scheduled = triggerType == "Scheduled";
+        if (scheduled && source is { Error: null, Role: null })
+        {
+            overallResult.Skipped = true;
+            overallResult.SkipReason = $"Source instance '{primaryInstance!.InstanceName}' is not in an availability group. Use Sync Now.";
+            overallResult.CompletedAt = DateTime.Now;
+            _logger.LogInformation("Scheduled sync not run for group {Group}: {Reason}", group.GroupName, overallResult.SkipReason);
+            return overallResult;
+        }
+
         // Insert SyncHistory record
         var history = new SyncHistory
         {
@@ -61,12 +78,10 @@ public class SyncOrchestrator
         history.HistoryId = historyId;
 
         // === PRE-SYNC GUARD: the source must be Primary both in SqlSync and on the live server ===
-        var primaryInstance = await _instanceRepo.GetByIdAsync(group.PrimaryInstanceId);
-        if (primaryInstance == null || primaryInstance.Role != "Primary")
+        if (primaryInstance == null || source == null)
             return await SkipAsync(overallResult, history,
                 $"Source instance '{primaryInstance?.InstanceName}' Role is '{primaryInstance?.Role}'. Sync skipped — possible failover. Update Role in management console.");
 
-        var source = await _probe(primaryInstance.ConnectionString, "Primary");
         if (source.Error == null && source.Role != null && !source.Role.Equals("PRIMARY", StringComparison.OrdinalIgnoreCase))
             return await SkipAsync(overallResult, history,
                 $"Source instance '{primaryInstance.InstanceName}' is set as Primary, but its live AG role is {source.Role}. Sync skipped — possible failover. Update the instance roles and the group's primary instance.");
@@ -106,6 +121,12 @@ public class SyncOrchestrator
                     overallResult.ModuleResults.Add(failed);
                     moduleErrors.Add(targetProblem);
                     await LogDetailAsync(historyId, secondary.InstanceId, failed.ModuleName, new SyncItem("Failed", secondary.InstanceName, targetProblem));
+                    continue;
+                }
+
+                if (scheduled && target.Role == null)
+                {
+                    _logger.LogInformation("Scheduled sync not run for {Secondary}: it is not in an availability group. Use Sync Now.", secondary.InstanceName);
                     continue;
                 }
 
@@ -190,7 +211,11 @@ public class SyncOrchestrator
     {
         var modules = new List<ISyncModule>();
         if (config.SyncLogins) modules.Add(new LoginSyncModule(_loggerFactory.CreateLogger<LoginSyncModule>()));
-        if (config.SyncServerRoles) modules.Add(new ServerRoleSyncModule(_loggerFactory.CreateLogger<ServerRoleSyncModule>()));
+        if (config.SyncServerRoles)
+        {
+            modules.Add(new ServerRoleSyncModule(_loggerFactory.CreateLogger<ServerRoleSyncModule>()));
+            modules.Add(new PermissionSyncModule(_loggerFactory.CreateLogger<PermissionSyncModule>()));
+        }
         if (config.SyncOperators) modules.Add(new OperatorSyncModule(_loggerFactory.CreateLogger<OperatorSyncModule>()));
         if (config.SyncAlerts) modules.Add(new AlertSyncModule(_loggerFactory.CreateLogger<AlertSyncModule>()));
         if (config.SyncJobs) modules.Add(new JobSyncModule(_loggerFactory.CreateLogger<JobSyncModule>()));

@@ -10,7 +10,7 @@
 SqlSync automatically synchronizes SQL Server **instance-level** objects from a designated **Primary** node to one or more **Secondary** nodes — typically across the replicas of an AlwaysOn Availability Group. Objects synchronized include:
 
 - **Logins** (SQL and Windows, including password hashes)
-- **Server Role** memberships
+- **Server Role** memberships, and server permissions given directly to logins and roles
 - **SQL Agent Operators**
 - **SQL Agent Alerts** + notifications
 - **SQL Agent Jobs** with steps and schedules
@@ -149,13 +149,13 @@ After creating, click **Edit** → scroll to **Sync Configuration**:
 | Setting | What it controls |
 |---|---|
 | Sync Logins | Push logins (with password hashes) from primary to all secondaries |
-| Sync Server Roles | Push server role memberships |
+| Sync Server Roles and Permissions | Push server role memberships, and server permissions granted or denied directly to logins and user-defined roles. Permissions that only a secondary has are kept. |
 | Sync Operators | Push `msdb.dbo.sysoperators` rows |
 | Sync Alerts | Push `msdb.dbo.sysalerts` + their notifications |
 | Sync Jobs | Push SQL Agent jobs, including steps, schedules and notifications. Jobs are always **disabled** on secondaries. A job is dropped & recreated only when its definition differs. |
 | Sync Linked Servers | Push linked-server definitions. Password-based login mappings must be added manually on each secondary. They are kept unless the connection definition changes, which re-creates the linked server. |
 | Interval (minutes) | How often the Worker syncs this group. Default 60. |
-| Exclude Logins | JSON array of login names to skip, e.g. `["login1","login2"]`. They are also never added to server roles. |
+| Exclude Logins | JSON array of login names to skip, e.g. `["login1","login2"]`. They are also never added to server roles or given permissions. |
 | Exclude Jobs | JSON array of job names to skip, e.g. `["job1","job2"]`. Use it for jobs that must stay enabled on both servers. |
 
 ### Trigger a manual sync
@@ -164,7 +164,7 @@ On the **Sync Groups** list, click the **Sync** (▶) button next to a group. Th
 
 ### Validate
 
-The **Validate** button on a group compares logins, server roles, jobs, operators and linked servers on the primary with every secondary and reports the differences. It skips excluded logins and jobs, and flags jobs that are enabled on a secondary. Read-only — nothing is modified.
+The **Validate** button on a group compares logins, server roles, direct permissions, jobs, operators and linked servers on the primary with every secondary and reports the differences. It skips excluded logins and jobs, and flags jobs that are enabled on a secondary. Read-only — nothing is modified.
 
 ---
 
@@ -329,7 +329,7 @@ Or use **services.msc** in Windows.
 
 The worker wakes up every 1 minute and:
 1. Runs the AG role check if its interval has elapsed → emits any pending detection/resolution emails.
-2. For each active sync group whose `IntervalMinutes` has elapsed since the last run → executes a full sync via `SyncOrchestrator.RunAsync`.
+2. For each active sync group whose `IntervalMinutes` has elapsed since the last run → executes a full sync via `SyncOrchestrator.RunAsync`. Servers that are not in an availability group are left out; they sync only with **Sync Now**.
 3. For each group with daily summary enabled, if the configured time has passed and no summary was sent today → emails the daily summary.
 
 A restart causes one extra tick at boot; sync modules are idempotent so this is harmless.

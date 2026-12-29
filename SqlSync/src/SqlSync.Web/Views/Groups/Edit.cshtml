@@ -50,7 +50,7 @@
                     <input name="Config.GroupId" type="hidden" value="@Model.GroupId" />
                     @* Database Mail sync is not implemented; keep the stored value unchanged on save *@
                     <input name="Config.SyncDatabaseMail" type="hidden" value="@(config.SyncDatabaseMail ? "true" : "false")" />
-                    @foreach (var f in new[] { ("SyncLogins","Logins"), ("SyncServerRoles","Server Roles"), ("SyncOperators","Operators"), ("SyncAlerts","Alerts"), ("SyncJobs","SQL Agent Jobs"), ("SyncLinkedServers","Linked Servers") })
+                    @foreach (var f in new[] { ("SyncLogins","Logins"), ("SyncServerRoles","Server Roles and Permissions"), ("SyncOperators","Operators"), ("SyncAlerts","Alerts"), ("SyncJobs","SQL Agent Jobs"), ("SyncLinkedServers","Linked Servers") })
                     {
                         var val = (bool)(typeof(SqlSync.Core.Models.SyncConfiguration).GetProperty(f.Item1)?.GetValue(config) ?? true);
                         var fieldName = "Config." + f.Item1;

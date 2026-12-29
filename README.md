@@ -3,7 +3,7 @@
 SqlSync keeps SQL Server instance-level objects the same across the nodes of an Always On Availability Group. It copies them from a primary instance to one or more secondaries:
 
 - Logins, including password hashes
-- Server role memberships
+- Server role memberships, and server permissions given directly to logins and roles
 - SQL Agent jobs, operators and alerts
 - Linked servers
 

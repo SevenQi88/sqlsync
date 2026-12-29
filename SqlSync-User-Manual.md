@@ -23,6 +23,7 @@
 13. [Troubleshooting](#13-troubleshooting)
 14. [appsettings.json Reference](#14-appsettingsjson-reference)
 15. [Glossary](#15-glossary)
+16. [Servers Without Always On and Migration](#16-servers-without-always-on-and-migration)
 
 ## Architecture Overview
 
@@ -77,7 +78,7 @@ SqlSync is an ASP.NET Core 10 web application and Windows Service combination th
 SQL Server Always On Availability Groups replicate user databases automatically, but they do **not** replicate instance-level objects. This means that after a failover, the new primary node may be missing:
 
 - SQL Server Logins (and their SIDs)
-- Server Role memberships
+- Server Role memberships and server permissions
 - SQL Agent Operators
 - SQL Agent Alerts
 - SQL Agent Jobs
@@ -91,7 +92,7 @@ SqlSync solves this by treating the primary replica as the source of truth and c
 
 - Discovers and tracks registered SQL Server instances and their current AG roles
 - Synchronizes Logins (with SID preservation and hashed password transfer)
-- Synchronizes Server Role memberships
+- Synchronizes Server Role memberships and server permissions given directly to logins and roles
 - Synchronizes SQL Agent Operators and Alerts
 - Synchronizes SQL Agent Jobs (created disabled on secondaries)
 - Synchronizes Linked Server definitions (without password-based login mappings)
@@ -135,7 +136,7 @@ The service account used by SqlSync must have the following permissions:
 | Server | Permission | Purpose |
 |---|---|---|
 | Primary Replica | `VIEW SERVER STATE` | Query `sys.dm_hadr_availability_replica_states` |
-| Primary Replica | `VIEW ANY DEFINITION` | Read login definitions and hashed passwords |
+| Primary Replica | `VIEW ANY DEFINITION` | Read login definitions, hashed passwords and server permissions |
 | Secondary Replica(s) | `sysadmin` | Create logins, jobs (`sp_add_job`), operators, alerts |
 | Central DB Server | `db_owner` on `SqlSyncDb` | Read/write all sync metadata tables |
 
@@ -777,7 +778,7 @@ Click **Details** on any row to see item-level results:
 
 | Column | Description |
 |---|---|
-| Object Type | Login / ServerRole / Operator / Alert / Job / LinkedServer |
+| Object Type | Login / ServerRole / Permission / Operator / Alert / Job / LinkedServer |
 | Object Name | The specific object that was processed |
 | Target Instance | Which secondary was the target |
 | Action | Created / Updated / Skipped / Failed |
@@ -831,13 +832,13 @@ Access via **Sync Groups > Configure**.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `SyncLogins` | Boolean | `true` | Synchronize SQL and Windows logins, including SIDs and hashed passwords |
-| `SyncServerRoles` | Boolean | `true` | Synchronize user-defined server roles and membership |
+| `SyncServerRoles` | Boolean | `true` | Synchronize user-defined server roles, role membership and direct server permissions |
 | `SyncOperators` | Boolean | `true` | Synchronize SQL Agent Operators |
 | `SyncAlerts` | Boolean | `true` | Synchronize SQL Agent Alerts |
 | `SyncJobs` | Boolean | `true` | Synchronize SQL Agent Jobs (created disabled on secondaries) |
 | `SyncLinkedServers` | Boolean | `true` | Synchronize Linked Server definitions from primary to secondary. Password-based login mappings cannot be transferred (SQL Server does not expose them). A linked server is dropped and re-created on the secondary only when its connection definition differs from the primary; any manual login mappings on it are then lost. |
 | `IntervalMinutes` | Integer | `60` | How often the Worker Service runs scheduled syncs for this group |
-| `ExcludeLoginList` | JSON Array | `[]` | Logins to exclude from login and server role sync. Example: `["ReportingUser","OldAppLogin"]` |
+| `ExcludeLoginList` | JSON Array | `[]` | Logins to exclude from login, server role and permission sync. Example: `["ReportingUser","OldAppLogin"]` |
 | `ExcludeJobList` | JSON Array | `[]` | Jobs to exclude from sync. Example: `["Temp Rebuild Job","Dev Only Job"]` |
 
 **ExcludeLoginList example:**
@@ -885,7 +886,7 @@ Before each scheduled or manual sync, SqlSync checks two things about the source
 This prevents the system from syncing data in the wrong direction after a failover.
 
 - If the live role cannot be read, for example because the server is down or the login lacks `VIEW SERVER STATE`, the run is recorded as **Failed** and nothing is copied.
-- A standalone instance (not in an AG) is synced based on its **Role** in SqlSync alone.
+- The Worker Service never syncs a standalone instance (not in an AG). Only Sync Now does, based on its **Role** in SqlSync alone.
 - If the source is in several AGs, it counts as Primary while it is primary for at least one of them. After a failover of only some AGs, check the direction yourself.
 - A secondary that turns out to be the same server as the source is not synced. Register each server by its own name, not by the AG listener.
 
@@ -1149,6 +1150,10 @@ User-defined server roles are synchronized by:
 
 Built-in server roles (`sysadmin`, `dbcreator`, etc.) are not created, but their membership is synchronized. Logins in `ExcludeLoginList` are never added to a role. SqlSync does not remove members from roles on the secondary.
 
+**Direct permissions:** SqlSync also copies server permissions that were granted or denied directly to a login or a user-defined server role, such as VIEW SERVER STATE. This includes permissions on another login, a server role or an endpoint. If the primary and secondary disagree, for example GRANT on one and DENY on the other, the secondary is changed to match the primary. Permissions that only the secondary has are kept.
+
+**Not copied:** Permissions of public, sa, the automatically excluded logins and the logins in ExcludeLoginList. If the login, role or endpoint does not exist on the secondary, the permission is reported as Skipped. If the primary denies a permission that the secondary has WITH GRANT OPTION, it is reported as Failed. Revoke it on the secondary with CASCADE, then sync again.
+
 ### Operator and Alert Sync
 
 SQL Agent Operators and Alerts are read from `msdb.dbo.sysoperators` and `msdb.dbo.sysalerts` on the primary and recreated on each secondary using `sp_add_operator` and `sp_add_alert`. Existing objects with the same name are updated using `sp_update_operator` / `sp_update_alert`.
@@ -1186,7 +1191,7 @@ The sync pipeline always runs in this fixed order to respect dependencies:
 
 ```text
 1. Logins          (must exist before jobs can reference them as owners)
-2. Server Roles    (must exist before logins can be assigned to them)
+2. Server Roles    (roles, their members, then direct permissions)
 3. Operators       (referenced by alerts)
 4. Alerts          (reference operators)
 5. SQL Agent Jobs  (reference logins as owners)
@@ -1245,7 +1250,7 @@ The Worker Service runs a background loop that:
 
 1. Wakes up every 60 seconds
 2. Queries `SyncGroups` for groups where the next scheduled sync time has passed
-3. Initiates the sync pipeline for each due group
+3. Initiates the sync pipeline for each due group, but only for servers in an availability group
 4. Updates `SyncHistory` with results
 5. Checks AG role states for all registered instances
 6. Returns to sleep
@@ -1284,10 +1289,10 @@ The AG role check interval is configured separately from the sync interval:
 
 **Resolution:**
 
-1. On the secondary, note any server permissions that were granted directly to the login. Server role memberships are copied from the primary, but direct permissions are not
+1. On the secondary, note any server permissions that were granted directly to the login. The next sync copies back only the ones the primary also has
 2. Drop the conflicting login from the secondary: `DROP LOGIN [LoginName];`
 3. Re-run the sync — SqlSync will recreate it with the correct SID from the primary
-4. Grant the noted permissions again, and reassign any users in databases outside the AG that were mapped to the old login
+4. Grant any noted permissions that are still missing, and reassign any users in databases outside the AG that were mapped to the old login
 
 ### Job Sync Fails: Owner Login Not Found
 
@@ -1420,13 +1425,65 @@ Both programs also read an optional `appsettings.Local.json` in the same folder,
 | **Instance-level Object** | A SQL Server object that exists at the server (instance) level, not within a specific database — includes logins, server roles, SQL Agent jobs, operators, and alerts. These are NOT replicated by Always On AGs |
 | **SID** | Security Identifier — a unique binary value assigned to each SQL Server login. Matching SIDs between the primary and secondary logins prevents orphaned database users after failover |
 | **Sync Group** | A SqlSync configuration record that links one primary instance to one or more secondary instances and defines what to sync and how often |
-| **Sync Module** | One of the six components within the SqlSync sync engine, each responsible for a specific object type: Logins, Server Roles, Operators, Alerts, Jobs, and Linked Servers |
+| **Sync Module** | One of the six components within the SqlSync sync engine, each responsible for a specific object type: Logins, Server Roles (with permissions), Operators, Alerts, Jobs, and Linked Servers |
 | **Role Mismatch** | A condition where the `Role` stored in SqlSync's `SqlInstances` table (`Primary`/`Secondary`) does not match the live role reported by `sys.dm_hadr_availability_replica_states` on that instance — typically caused by an AG failover |
 | **Database Mail** | A SQL Server feature (`sp_send_dbmail`) that enables sending email from within SQL Server using an SMTP server, required by SqlSync for all email reporting and alerting features |
 | **Orphaned User** | A database user whose SID does not match any server login — this commonly occurs after failover if login SIDs are not preserved, causing application authentication failures |
 | **Fix Role** | A one-click action in the SqlSync Instances page that queries the live AG state for an instance and updates the stored Role to match, resolving a role mismatch without manual editing |
 | **ExcludeLoginList** | A JSON array in the Sync Configuration that lists login names to skip during login synchronization |
 | **hashed password** | The binary hash of a SQL login's password, read from `sys.sql_logins` and used with `CREATE LOGIN ... WITH PASSWORD = <hash> HASHED` to replicate credentials without exposing plaintext passwords |
+
+## 16. Servers Without Always On and Migration
+
+SqlSync does not need Always On or a Windows failover cluster. It connects to each server separately and copies server-level objects from the source server to the target server. The Always On requirement in [Section 2](#2-system-requirements) applies only to servers that are in an availability group.
+
+You can use SqlSync this way to:
+
+- Update a standby server when you choose
+- Migrate server-level objects to a new server or a newer SQL Server version, for example from SQL Server 2016 to SQL Server 2022
+
+### What Is Different Without Always On
+
+- **Manual sync only:** The Worker Service never syncs servers that are not in an availability group, even if their group is active. They are synced only when you click **Sync Now**.
+- **Direction:** Set the **Role** of the source instance to `Primary` and the target to `Secondary`. SqlSync relies on these settings alone, because there is no live AG role to check.
+- **Databases:** SqlSync does not copy databases. Use backup and restore, log shipping or replication.
+- **No failover detection:** There are no role mismatch alerts. If you switch servers, change the roles and the primary instance of the group yourself before you click **Sync Now** again. Otherwise the sync can overwrite changes on the new server.
+- **Jobs:** SQL Agent jobs are created disabled on the target, the same as on an AG secondary.
+- **Windows logins:** They work only if the target server is in the same domain or a trusted domain.
+
+### Migrate to a New Server
+
+The old server is the source, and SqlSync only reads from it. All changes are made on the new server. Try the migration on a test server first.
+
+1. Restore the databases on the new server. A login cannot be created if its default database is missing there.
+2. Create any SQL Agent proxies that the jobs use, with their credentials. A job whose proxy is missing is reported as **Failed**.
+3. Under **Instances**, add the old server as `Primary` and the new server as `Secondary`. Then create a sync group for them. It will not sync until you click **Sync Now**.
+4. Click **Validate** and review the differences. Nothing is changed.
+5. Click **Sync Now**, then open the run in **Sync History**. Fix anything marked **Failed** and sync again. You can repeat this as often as you need.
+6. On the day you switch over, run a final sync. Do not sync this group again afterwards, because that would disable the jobs on the new server and overwrite changes made there.
+7. Enable the jobs on the new server with the script below, then disable them on the old server so that they do not run on both.
+8. When the migration is finished, delete the group.
+
+Run this query on the **old** server before you disable its jobs. It lists a command for each enabled job. Run those commands on the **new** server:
+
+```sql
+SELECT 'EXEC msdb.dbo.sp_update_job @job_name = N''' + REPLACE(name, '''', '''''')
+     + ''', @enabled = 1;'
+FROM msdb.dbo.sysjobs
+WHERE enabled = 1;
+```
+
+### What You Must Move Yourself
+
+SqlSync does not copy these items:
+
+- Databases and their data
+- Linked server passwords. Also test every linked server that uses the `SQLNCLI` provider. SQL Server 2022 no longer includes it, so you may need to use `MSOLEDBSQL` instead
+- Credentials, SQL Agent proxies and Database Mail
+- Server settings (`sp_configure`), server triggers and certificates, including the certificates for encrypted (TDE) databases
+- Permissions granted to the `public` role
+- SQL Server performance and WMI alerts
+- SSIS packages, and files or folders that the jobs use
 
 ---
 

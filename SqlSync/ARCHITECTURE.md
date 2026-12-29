@@ -127,6 +127,7 @@ Data-access layer. One Dapper-backed repository per Core interface, plus:
 
 - **`DbConnectionFactory`** — Singleton holding the central DB connection string; produces fresh `SqlConnection` instances on demand
 - **`AgRoleProbe`** — Reads an instance's server name and live AG role, and keeps "could not be read" separate from "standalone"
+- **`ServerPermissions`** — Reads and compares direct server permissions; shared by `PermissionSyncModule` and `ValidationService`
 - **`ValidationService`** — Cross-instance comparison logic used by the "Validate" UI feature
 
 All SQL is inline (no EF Core, no migrations framework). Schema is managed by the three scripts in `db/`.
@@ -151,6 +152,7 @@ Heart of the system.
 |---|---|---|
 | `LoginSyncModule` | SQL & Windows logins, password hashes and policy, default database, enabled/disabled state | Only differences are written. A SQL login with a different SID is reported as failed, never dropped. Excludes via `ExcludeLoginList` JSON array. |
 | `ServerRoleSyncModule` | User-defined server roles and all server role memberships | Adds missing roles and memberships; never removes any. Skips members in `ExcludeLoginList`. |
+| `PermissionSyncModule` | Server permissions granted or denied directly to logins and user-defined roles (server, login, role and endpoint level) | Runs with `SyncServerRoles`, after roles. Adds or changes permissions to match the primary; never removes extra ones. Skips `public`, built-in accounts and `ExcludeLoginList`. |
 | `OperatorSyncModule` | `msdb.dbo.sysoperators` rows | |
 | `AlertSyncModule` | `msdb.dbo.sysalerts` + notifications | |
 | `JobSyncModule` | `msdb.dbo.sysjobs` including steps, schedules, notifications and step proxies | Always disabled on the secondary. A job whose definition differs is dropped and recreated in one transaction. |
@@ -209,7 +211,7 @@ flowchart TD
 ```
 
 Key behaviors:
-- **Per-group cadence** — Each group has its own `IntervalMinutes`. The loop ticks every minute and only runs syncs that are actually due.
+- **Per-group cadence** — Each group has its own `IntervalMinutes`. The loop ticks every minute and only runs syncs that are actually due. Scheduled runs leave out servers that are not in an availability group; those sync only from the website.
 - **AG role check** — Configured by `AgRoleCheck:IntervalMinutes` (default 5 min). Compares each registered instance's configured role to its actual AG role and records `AgRoleMismatchLog` rows.
 - **Daily summary** — Each group with `SendDailySummary=1` gets one summary per day, at the first tick at or after `DailySummaryTime` (server local time), whether or not a sync is due. `EmailReportHistory` stops a restart from sending it twice.
 - **Email idempotency** — Mismatch detection/resolution emails are gated by `AlertEmailSentDate` / `ResolutionEmailSentAt` columns so a worker restart can't duplicate.
