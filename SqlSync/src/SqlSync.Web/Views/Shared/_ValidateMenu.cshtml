@@ -1,0 +1,10 @@
+@model int
+<div class="btn-group">
+    <button type="button" class="btn btn-outline-info btn-sm dropdown-toggle" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false">
+        <i class="bi bi-search"></i> Validate
+    </button>
+    <ul class="dropdown-menu">
+        <li><a class="dropdown-item" asp-controller="Sync" asp-action="Validate" asp-route-groupId="@Model"><i class="bi bi-arrow-repeat"></i> Objects SqlSync can sync</a></li>
+        <li><a class="dropdown-item" asp-controller="Sync" asp-action="Validate" asp-route-groupId="@Model" asp-route-notSynced="true"><i class="bi bi-hand-index"></i> Objects SqlSync does not sync</a></li>
+    </ul>
+</div>

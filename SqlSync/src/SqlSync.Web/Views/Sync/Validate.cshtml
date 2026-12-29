@@ -1,10 +1,20 @@
 @model List<SqlSync.Data.ValidationResult>
-@{ ViewData["Title"] = "Validation Results"; var group = ViewBag.Group as SqlSync.Core.Models.SyncGroup; }
+@{ ViewData["Title"] = "Validation Results"; var group = ViewBag.Group as SqlSync.Core.Models.SyncGroup; var notSynced = (bool)ViewBag.NotSynced; }
 
 <div class="d-flex justify-content-between align-items-center mb-3">
     <h2><i class="bi bi-search"></i> Validation — @group?.GroupName</h2>
     <a asp-controller="Groups" asp-action="Index" class="btn btn-outline-secondary"><i class="bi bi-arrow-left"></i> Back</a>
 </div>
+
+<ul class="nav nav-tabs mb-3">
+    <li class="nav-item"><a class="nav-link @(notSynced ? "" : "active")" asp-action="Validate" asp-route-groupId="@group?.GroupId"><i class="bi bi-arrow-repeat"></i> Objects SqlSync can sync</a></li>
+    <li class="nav-item"><a class="nav-link @(notSynced ? "active" : "")" asp-action="Validate" asp-route-groupId="@group?.GroupId" asp-route-notSynced="true"><i class="bi bi-hand-index"></i> Objects SqlSync does not sync</a></li>
+</ul>
+<p class="text-muted">
+    @(notSynced
+        ? "Certificates, server settings, server triggers, credentials and permissions of the public role. Sync Now never changes these, so fix any difference by hand. Settings and public permissions are listed only when they differ."
+        : "Logins, server roles, permissions, messages, Database Mail, proxies, operators, alerts, jobs and linked servers.")
+</p>
 
 @{
     var inSync   = Model.Count(r => r.Status == "InSync");
@@ -50,9 +60,13 @@
                     <td><span class="badge bg-secondary">@r.ObjectType</span></td>
                     <td>@r.ObjectName</td>
                     <td>@r.TargetInstance</td>
-                    <td><i class="bi @Icon(r.Status)"></i> @r.Status</td>
+                    <td class="text-nowrap"><i class="bi @Icon(r.Status)"></i> @r.Status</td>
                     <td><small>@r.Detail</small></td>
                 </tr>
+            }
+            @if (Model.Count == 0)
+            {
+                <tr><td colspan="5" class="text-center text-muted py-3">Nothing to show.</td></tr>
             }
             </tbody>
         </table>

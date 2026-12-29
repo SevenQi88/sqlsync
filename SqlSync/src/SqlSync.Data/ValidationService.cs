@@ -26,7 +26,8 @@ public class ValidationService
         _instanceRepo = instanceRepo;
     }
 
-    public async Task<List<ValidationResult>> ValidateGroupAsync(int groupId)
+    // Compares either the objects that SqlSync can sync, or the ones it never copies.
+    public async Task<List<ValidationResult>> ValidateGroupAsync(int groupId, bool notSynced = false)
     {
         var results = new List<ValidationResult>();
         var group = await _groupRepo.GetByIdAsync(groupId);
@@ -43,6 +44,12 @@ public class ValidationService
         {
             var secondary = await _instanceRepo.GetByIdAsync(member.SecondaryInstanceId);
             if (secondary == null) continue;
+
+            if (notSynced)
+            {
+                results.AddRange(await ValidateNotSyncedAsync(primary, secondary));
+                continue;
+            }
 
             results.AddRange(await ValidateLoginsAsync(primary, secondary, excludedLogins));
             results.AddRange(await ValidateRolesAsync(primary, secondary, excludedLogins));
@@ -235,20 +242,24 @@ public class ValidationService
     private static ValidationResult Row(string type, string name, string status, string detail, SqlInstance secondary) =>
         new() { ObjectType = type, ObjectName = name, Status = status, Detail = detail, TargetInstance = secondary.InstanceName };
 
-    // Custom messages, alerts, proxies and Database Mail. Each kind is read separately, so an error in one does not hide the others.
+    // Each kind of object is read separately, so an error in one does not hide the others.
+    private static async Task CheckAsync(List<ValidationResult> results, string type, SqlInstance primary, SqlInstance secondary,
+        Func<SqlConnection, SqlConnection, Task> compare)
+    {
+        try
+        {
+            using var primConn = new SqlConnection(primary.ConnectionString);
+            using var secConn = new SqlConnection(secondary.ConnectionString);
+            await compare(primConn, secConn);
+        }
+        catch (Exception ex) { results.Add(Row(type, "ERROR", "Error", ex.Message, secondary)); }
+    }
+
+    // Custom messages, alerts, proxies and Database Mail.
     private static async Task<List<ValidationResult>> ValidateOtherObjectsAsync(SqlInstance primary, SqlInstance secondary)
     {
         var results = new List<ValidationResult>();
-        async Task Check(string type, Func<SqlConnection, SqlConnection, Task> compare)
-        {
-            try
-            {
-                using var primConn = new SqlConnection(primary.ConnectionString);
-                using var secConn = new SqlConnection(secondary.ConnectionString);
-                await compare(primConn, secConn);
-            }
-            catch (Exception ex) { results.Add(Row(type, "ERROR", "Error", ex.Message, secondary)); }
-        }
+        Task Check(string type, Func<SqlConnection, SqlConnection, Task> compare) => CheckAsync(results, type, primary, secondary, compare);
 
         await Check("Message", async (prim, sec) =>
         {
@@ -276,12 +287,99 @@ public class ValidationService
             foreach (var (p, status, detail) in MailObjects.CompareProfiles(source, target))
                 results.Add(Row("DatabaseMail", p.Name, status, detail, secondary));
         });
-        await Check("Certificate", async (prim, sec) => results.AddRange(await CompareCertificatesAsync(prim, sec, secondary)));
-        await Check("ServerSetting", async (prim, sec) => results.AddRange(await CompareSettingsAsync(prim, sec, secondary)));
         return results;
     }
 
+    // Objects that SqlSync never copies, so any difference has to be fixed by hand.
+    private static async Task<List<ValidationResult>> ValidateNotSyncedAsync(SqlInstance primary, SqlInstance secondary)
+    {
+        var results = new List<ValidationResult>();
+        Task Check(string type, Func<SqlConnection, SqlConnection, SqlInstance, Task<List<ValidationResult>>> compare) =>
+            CheckAsync(results, type, primary, secondary, async (prim, sec) =>
+            {
+                await RequireViewDefinitionAsync(prim);
+                await RequireViewDefinitionAsync(sec);
+                results.AddRange(await compare(prim, sec, secondary));
+            });
+
+        await Check("Certificate", CompareCertificatesAsync);
+        await Check("ServerSetting", CompareSettingsAsync);
+        await Check("ServerTrigger", CompareTriggersAsync);
+        await Check("Credential", CompareCredentialsAsync);
+        await Check("PublicPermission", ComparePublicPermissionsAsync);
+        return results;
+    }
+
+    // Without this permission SQL Server hides rows instead of failing, so objects would silently be left out.
+    private static async Task RequireViewDefinitionAsync(SqlConnection conn)
+    {
+        if (await conn.ExecuteScalarAsync<int?>("SELECT HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW ANY DEFINITION')") != 1)
+            throw new InvalidOperationException($"SqlSync's login on '{conn.DataSource}' needs VIEW ANY DEFINITION for this check.");
+    }
+
     private const string NotCopied = "SqlSync does not copy this.";
+
+    // Server-level triggers, such as logon triggers.
+    private static async Task<List<ValidationResult>> CompareTriggersAsync(SqlConnection prim, SqlConnection sec, SqlInstance secondary)
+    {
+        const string sql = @"
+            SELECT t.name AS Name, t.is_disabled AS IsDisabled, m.definition AS Definition
+            FROM sys.server_triggers t LEFT JOIN sys.server_sql_modules m ON m.object_id = t.object_id
+            WHERE t.is_ms_shipped = 0 ORDER BY t.name";
+        var existing = (await sec.QueryAsync<(string Name, bool IsDisabled, string? Definition)>(sql)).ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
+        return (await prim.QueryAsync<(string Name, bool IsDisabled, string? Definition)>(sql)).Select(p =>
+        {
+            if (!existing.TryGetValue(p.Name, out var s))
+                return Row("ServerTrigger", p.Name, "Missing", $"Not found on secondary. {NotCopied}", secondary);
+            var diffs = new List<string>();
+            if (p.Definition?.Trim() != s.Definition?.Trim()) diffs.Add("code");
+            if (p.IsDisabled != s.IsDisabled) diffs.Add("enabled state");
+            if (diffs.Count > 0)
+                return Row("ServerTrigger", p.Name, "Differs", $"Different {string.Join(", ", diffs)}. {NotCopied}", secondary);
+            return Row("ServerTrigger", p.Name, "InSync", p.Definition == null ? "Its code is hidden and was not compared." : "", secondary);
+        }).ToList();
+    }
+
+    // Credentials, except those used by a SQL Agent proxy, which are synced together with the proxy.
+    private static async Task<List<ValidationResult>> CompareCredentialsAsync(SqlConnection prim, SqlConnection sec, SqlInstance secondary)
+    {
+        const string sql = "SELECT name AS Name, credential_identity AS [Identity] FROM sys.credentials";
+        var existing = (await sec.QueryAsync<(string Name, string Identity)>(sql)).ToDictionary(c => c.Name, c => c.Identity, StringComparer.OrdinalIgnoreCase);
+        return (await prim.QueryAsync<(string Name, string Identity)>(
+                sql + " WHERE credential_id NOT IN (SELECT credential_id FROM msdb.dbo.sysproxies) ORDER BY name")).Select(p =>
+        {
+            if (!existing.TryGetValue(p.Name, out var identity))
+                return Row("Credential", p.Name, "Missing", $"Not found on secondary. {NotCopied}", secondary);
+            return string.Equals(p.Identity, identity, StringComparison.OrdinalIgnoreCase)
+                ? Row("Credential", p.Name, "InSync", "Passwords cannot be compared.", secondary)
+                : Row("Credential", p.Name, "Differs", $"Primary: {p.Identity}, secondary: {identity}. {NotCopied}", secondary);
+        }).ToList();
+    }
+
+    // Permissions of the public role, which every login has. Only differences get a line, in both directions,
+    // because a permission that was removed on the primary is still open to everyone on the secondary.
+    private static async Task<List<ValidationResult>> ComparePublicPermissionsAsync(SqlConnection prim, SqlConnection sec, SqlInstance secondary)
+    {
+        const string sql = @"
+            SELECT DISTINCT pe.permission_name + CASE WHEN pe.class = 100 THEN ''
+                       ELSE ' ON ' + pe.class_desc + ' ' + COALESCE(e.name, t.name, CAST(pe.major_id AS VARCHAR(12))) END COLLATE DATABASE_DEFAULT AS Name,
+                   pe.state_desc COLLATE DATABASE_DEFAULT AS State
+            FROM sys.server_permissions pe
+            LEFT JOIN sys.endpoints e ON pe.class = 105 AND e.endpoint_id = pe.major_id
+            LEFT JOIN sys.server_principals t ON pe.class = 101 AND t.principal_id = pe.major_id
+            WHERE pe.grantee_principal_id = SUSER_ID('public')";
+        async Task<Dictionary<string, string>> Read(SqlConnection conn) =>
+            (await conn.QueryAsync<(string Name, string State)>(sql)).GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => string.Join(", ", g.Select(p => p.State).Order()), StringComparer.OrdinalIgnoreCase);
+
+        var source = await Read(prim);
+        var target = await Read(sec);
+        return source.Keys.Union(target.Keys, StringComparer.OrdinalIgnoreCase)
+            .Where(name => source.GetValueOrDefault(name) != target.GetValueOrDefault(name))
+            .Select(name => Row("PublicPermission", name, target.ContainsKey(name) ? "Differs" : "Missing",
+                $"Primary: {source.GetValueOrDefault(name) ?? "none"}, secondary: {target.GetValueOrDefault(name) ?? "none"}. {NotCopied}", secondary))
+            .ToList();
+    }
 
     // Certificates in master, matched by thumbprint. Without its certificate an encrypted database cannot be opened.
     private static async Task<List<ValidationResult>> CompareCertificatesAsync(SqlConnection prim, SqlConnection sec, SqlInstance secondary)

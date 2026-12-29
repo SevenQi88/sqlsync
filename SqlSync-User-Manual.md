@@ -622,7 +622,7 @@ Repeat Step 2 for each secondary AG node, setting **Role** to `Secondary`.
 
 **Step 5: Run Validation**
 
-1. From the Sync Groups list, click **Validate** next to your new group
+1. From the Sync Groups list, click **Validate** next to your new group and choose **Objects SqlSync can sync**
 2. Review the diff view — it shows objects present on the primary but missing or different on each secondary
 3. No changes are applied at this stage
 
@@ -725,11 +725,14 @@ Click **Configure** on any group to open the detailed sync settings. See [Sectio
 
 ### 5.4 Validation (Diff View)
 
-**Purpose:** Preview what a sync would change — without applying any changes.
+**Purpose:** Compare the primary with each secondary without applying any changes.
 
-**Navigation:** Sync Groups list > **Validate** button next to a group.
+**Navigation:** Sync Groups list or Dashboard > **Validate** button next to a group, then choose one of the two options. Tabs on the results page switch between them.
 
-**URL pattern:** `/Sync/Validate?groupId={groupId}`
+- **Objects SqlSync can sync:** What a sync would create or change.
+- **Objects SqlSync does not sync:** Differences you must fix by hand.
+
+**URL pattern:** `/Sync/Validate?groupId={groupId}`, with `&notSynced=true` for the second option
 
 ```text
 +--------------------------------------------------+
@@ -753,7 +756,9 @@ Click **Configure** on any group to open the detailed sync settings. See [Sectio
 +--------------------------------------------------+
 ```
 
-Each section shows the object type, which secondary is missing it, and the object name. Linked server validation reports three statuses: **Missing** (exists on primary but not secondary), **Differs** (exists on both but configuration does not match), and **InSync** (matches). The page also shows custom messages, alerts, proxies and Database Mail. As a warning only, it lists certificates that are missing on the secondary and server settings (sp_configure) that differ. SqlSync never copies those two. No write operations are performed. Use this page to audit the state of your secondaries at any time.
+Each section shows the object type, which secondary is missing it, and the object name. Linked server validation reports three statuses: **Missing** (exists on primary but not secondary), **Differs** (exists on both but configuration does not match), and **InSync** (matches). The page also shows custom messages, alerts, proxies and Database Mail. No write operations are performed. Use this page to audit the state of your secondaries at any time.
+
+The second option compares certificates, server settings (sp_configure), server triggers, credentials that no proxy uses, and permissions of the public role. SqlSync never copies these. Settings and public permissions are listed only when they differ.
 
 ### 5.5 Sync Now (Manual Sync)
 
@@ -1472,7 +1477,7 @@ The old server is the source, and SqlSync only reads from it. All changes are ma
 1. Restore the databases on the new server. A login cannot be created if its default database is missing there.
 2. Check that the Windows accounts of the SQL Agent proxies can be used on the new server. If one cannot, for example a local account of the old server, create that proxy on the new server first. Otherwise its whole group is reported as **Failed**.
 3. Under **Instances**, add the old server as `Primary` and the new server as `Secondary`. Then create a sync group for them. It will not sync until you click **Sync Now**.
-4. Click **Validate** and review the differences. Nothing is changed.
+4. Click **Validate**, choose **Objects SqlSync can sync**, and review the differences. Then choose **Objects SqlSync does not sync** to see what you must move yourself. Nothing is changed.
 5. Click **Sync Now**, then open the run in **Sync History**. Fix anything marked **Failed** and sync again. You can repeat this as often as you need.
 6. On the day you switch over, run a final sync. Do not sync this group again afterwards, because that would disable the jobs on the new server and overwrite changes made there.
 7. Enable the jobs on the new server with the script below, then disable them on the old server so that they do not run on both.
@@ -1494,8 +1499,8 @@ SqlSync does not copy these items:
 - Databases and their data
 - Linked server passwords. Also test every linked server that uses the `SQLNCLI` provider. SQL Server 2022 no longer includes it, so you may need to use `MSOLEDBSQL` instead
 - Passwords of Database Mail accounts and SQL Agent proxies. The sync history marks each one PASSWORD NEEDED. Other credentials are not copied
-- Server settings (`sp_configure`), server triggers and certificates, including the certificates for encrypted (TDE) databases. Validate shows settings that differ and certificates that are missing
-- Permissions granted to the `public` role
+- Server settings (`sp_configure`), server triggers and certificates, including the certificates for encrypted (TDE) databases. **Validate** > **Objects SqlSync does not sync** shows the differences
+- Permissions granted to the `public` role (also shown there)
 - SSIS packages, and files or folders that the jobs use
 
 ---

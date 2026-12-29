@@ -83,7 +83,7 @@ public class SyncController : Controller
             + (string.IsNullOrEmpty(result.ErrorMessage) ? "" : $". {result.ErrorMessage}");
     }
 
-    public async Task<IActionResult> Validate(int groupId)
+    public async Task<IActionResult> Validate(int groupId, bool notSynced = false)
     {
         // Access check for non-admin users
         if (!User.IsInRole("SysAdmin"))
@@ -96,8 +96,9 @@ public class SyncController : Controller
 
         var group = await _groupRepo.GetByIdAsync(groupId);
         if (group == null) return NotFound();
-        var results = await _validation.ValidateGroupAsync(groupId);
+        var results = await _validation.ValidateGroupAsync(groupId, notSynced);
         ViewBag.Group = group;
+        ViewBag.NotSynced = notSynced;
         return View(results);
     }
 }

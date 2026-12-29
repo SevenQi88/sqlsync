@@ -129,7 +129,7 @@ Data-access layer. One Dapper-backed repository per Core interface, plus:
 - **`AgRoleProbe`** — Reads an instance's server name and live AG role, and keeps "could not be read" separate from "standalone"
 - **`ServerPermissions`** — Reads and compares direct server permissions; shared by `PermissionSyncModule` and `ValidationService`
 - **`UserMessages`**, **`MailObjects`**, **`AgentProxies`** — Read and compare these objects; shared by `SupportObjectSyncModule` and `ValidationService`
-- **`ValidationService`** — Cross-instance comparison logic used by the "Validate" UI feature
+- **`ValidationService`** — Cross-instance comparison logic used by the "Validate" UI feature. `notSynced` selects the objects SqlSync never copies instead of the ones it syncs
 
 All SQL is inline (no EF Core, no migrations framework). Schema is managed by the three scripts in `db/`.
 

@@ -103,7 +103,7 @@ If you see the **⚠️ AG Role Mismatch(es) Detected!** banner, a failover may 
 
 1. Click **Add New Instance**.
 2. Fill in:
-   - **Instance Name** — friendly identifier (e.g. `SQLPRD01A`)
+   - **Instance Name** — friendly identifier (e.g. `SQL-NODE1`)
    - **Description** — optional notes
    - **Role** — `Primary` or `Secondary`. *This must match the instance's actual AG role.*
    - **Connection String** — server, optional `Database=master`, `TrustServerCertificate=True`
@@ -166,7 +166,11 @@ On the **Sync Groups** list, click the **Sync** (▶) button next to a group. Th
 
 ### Validate
 
-The **Validate** button on a group compares logins, server roles, direct permissions, messages, Database Mail, proxies, jobs, alerts, operators and linked servers on the primary with every secondary and reports the differences. It skips excluded logins and jobs, and flags jobs that are enabled on a secondary. It also warns about missing certificates and different server settings, which SqlSync never copies. Read-only — nothing is modified.
+The **Validate** button on a group opens a menu with two choices. You can also switch between them with the tabs on the results page. Both are read-only: nothing is modified.
+
+**Objects SqlSync can sync** compares logins, server roles, direct permissions, messages, Database Mail, proxies, jobs, alerts, operators and linked servers on the primary with every secondary and reports the differences. It skips excluded logins and jobs, and flags jobs that are enabled on a secondary.
+
+**Objects SqlSync does not sync** compares certificates, server settings (`sp_configure`), server triggers, credentials that no proxy uses, and permissions of the `public` role. A sync never changes these, so fix any difference by hand. Settings and `public` permissions are listed only when they differ.
 
 ---
 
