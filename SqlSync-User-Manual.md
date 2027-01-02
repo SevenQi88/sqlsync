@@ -645,7 +645,7 @@ Repeat Step 2 for each secondary AG node, setting **Role** to `Secondary`.
 
 **Purpose:** Provides an at-a-glance view of the system's health and recent activity.
 
-**Navigation:** Click the SqlSync logo or **Home** link. The sidebar also includes **User Management** (visible to SysAdmin users only) and displays the logged-in user's name with a **Logout** link at the bottom.
+**Navigation:** Click the SqlSync logo or **Home** link. The sidebar also includes **User Management** (visible to SysAdmin users only) and displays the logged-in user's name with a **Logout** link at the bottom. **Help** in the sidebar explains every screen. The question mark next to a page title opens the help for that page.
 
 ```text
 +-------------------------------------------------------+

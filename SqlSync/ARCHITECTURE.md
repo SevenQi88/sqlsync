@@ -30,7 +30,7 @@ SqlSync/
 │   ├── SqlSync.Data/             # Dapper-based repositories + DbConnectionFactory + ValidationService
 │   ├── SqlSync.SyncEngine/       # SyncOrchestrator + 6 ISyncModule implementations
 │   ├── SqlSync.Web/              # ASP.NET Core MVC web application
-│   │   ├── Controllers/          # 9 controllers (Account, Groups, History, Home, Instances, MismatchAlerts, Reports, Sync, Users)
+│   │   ├── Controllers/          # 10 controllers (Account, Groups, Help, History, Home, Instances, MismatchAlerts, Reports, Sync, Users)
 │   │   ├── Views/                # Razor views, one folder per controller
 │   │   ├── Services/             # WebEmailReportService, WebAgRoleCheckService, SessionValidator
 │   │   ├── wwwroot/              # favicon only (Bootstrap and icons load from the jsDelivr CDN)

@@ -86,6 +86,8 @@ Click **Logout** in the sidebar footer. Session cookies are also auto-expired af
 
 ## 4. The Dashboard
 
+> **Help:** the sidebar has a **Help** page that explains every screen. The question mark next to a page title opens the help for that page.
+
 The Dashboard is the landing page after login. It shows:
 
 - **Active sync groups** with their primary instance and last sync status
@@ -347,10 +349,10 @@ For a local test with `dotnet run`, no IIS setting is needed: the website asks f
 4. Optionally **Reset Password** (leave blank to keep current). AD users and groups have no password here.
 5. Save Changes.
 
-### Deactivate / delete
+### Deactivate
 
 - Deactivating preserves the account but blocks login. A signed-in user is signed out on their next click, and the same applies when their role changes. You cannot deactivate your own account, or an AD group you signed in with.
-- Deleting is permanent. Group access rows are cascade-deleted.
+- Users are deactivated, not deleted. To let someone in again, edit the record and tick **Active**.
 
 ---
 

@@ -1,0 +1,303 @@
+@{
+    ViewData["Title"] = "Help";
+    var isSysAdmin = User.IsInRole("SysAdmin");
+    var topics = new List<(string Id, string Title)>
+    {
+        ("start", "Getting Started"), ("dashboard", "Dashboard"), ("groups", "Sync Groups"), ("sync", "Sync Now"),
+        ("validate", "Validate"), ("history", "Sync History"), ("reports", "Email Reports"), ("account", "Your Account")
+    };
+    if (isSysAdmin)
+    {
+        topics.AddRange(new[]
+        {
+            ("instances", "Instances"), ("mismatches", "Role Mismatches and Failover"),
+            ("mismatch-alerts", "Mismatch Alerts"), ("users", "User Management")
+        });
+    }
+    topics.Add(("problems", "Common Problems"));
+}
+<style>
+    .help-topic { scroll-margin-top: 16px; }
+    .help-topic h5 { margin-top: 1.25rem; }
+    .help-menu { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; }
+</style>
+
+<h2><i class="bi bi-question-circle"></i> Help</h2>
+<div class="row g-4 mt-0">
+    <div class="col-lg-3">
+        <div class="help-menu">
+            <input type="search" id="helpSearch" class="form-control mb-2" placeholder="Search help" aria-label="Search help" autocomplete="off" />
+            <div class="list-group list-group-flush shadow-sm" id="helpMenu">
+                @foreach (var t in topics)
+                {
+                    <a class="list-group-item list-group-item-action" href="#@t.Id">@t.Title</a>
+                }
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-9" id="helpTopics">
+        <p id="helpNone" class="alert alert-secondary d-none">No topic contains all of these words.</p>
+
+        <section class="help-topic card shadow-sm mb-3" id="start"><div class="card-body">
+            <h4>Getting Started</h4>
+            <p>SqlSync copies server-level objects, such as logins and SQL Agent jobs, from a <strong>primary</strong> SQL Server to one or more <strong>secondary</strong> servers. It never copies databases or their data.</p>
+            @if (isSysAdmin)
+            {
+                <ol>
+                    <li>Add each SQL Server under <strong>Instances</strong>.</li>
+                    <li>Create a group with one primary and its secondaries under <strong>Sync Groups</strong>.</li>
+                    <li>Edit the group and choose what to copy.</li>
+                    <li>Click <strong>Validate</strong> to see the differences. This changes nothing.</li>
+                    <li>Click <strong>Sync Now</strong>, then check the result under <strong>Sync History</strong>.</li>
+                    <li>Give other people access under <strong>User Management</strong>.</li>
+                </ol>
+            }
+            else
+            {
+                <p>You see only the sync groups that an administrator assigned to you.</p>
+                <ol>
+                    <li>Open <strong>Sync Groups</strong>.</li>
+                    <li>Click <strong>Validate</strong> to see the differences. This changes nothing.</li>
+                    <li>Click <strong>Sync Now</strong>, then check the result under <strong>Sync History</strong>.</li>
+                </ol>
+            }
+            <p class="mb-0">Every page has a <i class="bi bi-question-circle"></i> next to its title. It opens the help for that page in a new tab.</p>
+        </div></section>
+
+        <section class="help-topic card shadow-sm mb-3" id="dashboard"><div class="card-body">
+            <h4>Dashboard</h4>
+            <p>Shows your active sync groups, the latest sync runs, and the live Availability Group (AG) role of each server.</p>
+            <ul class="mb-0">
+                <li>A red <strong>AG Role Mismatch</strong> message means that a server's role in SqlSync differs from its real role, usually after a failover. Groups whose primary is affected are not synced until this is corrected.</li>
+                @if (isSysAdmin)
+                {
+                    <li><strong>Re-check AG Roles</strong> reads the roles again now. <strong>Fix Role</strong> sets the role in SqlSync to the real one. Read <a href="#mismatches">Role Mismatches and Failover</a> first.</li>
+                }
+                else
+                {
+                    <li>If you see this message, tell a SqlSync administrator.</li>
+                }
+            </ul>
+        </div></section>
+
+        <section class="help-topic card shadow-sm mb-3" id="groups"><div class="card-body">
+            <h4>Sync Groups</h4>
+            <p>A group has one primary server and one or more secondaries. Objects are always copied from the primary to the secondaries.</p>
+            <h5>Create a group</h5>
+            <ol>
+                <li>Click <strong>Create Group</strong>.</li>
+                <li>Enter a name, choose the primary, and tick the secondaries.</li>
+                <li>Click <strong>Create Group</strong>. Everything is set to be copied, every 60 minutes.</li>
+                <li>Click the pencil button to choose what to copy.</li>
+            </ol>
+            @if (!isSysAdmin)
+            {
+                <p>You can choose only servers from groups you already have access to. For other servers, ask an administrator.</p>
+            }
+            <h5>Sync Configuration</h5>
+            <table class="table table-sm">
+                <thead><tr><th>Setting</th><th>What is copied</th></tr></thead>
+                <tbody>
+                    <tr><td>Logins</td><td>Logins with their passwords</td></tr>
+                    <tr><td>Server Roles and Permissions</td><td>Server role members, and server permissions given directly to logins and roles. Permissions that only a secondary has are kept.</td></tr>
+                    <tr><td>Custom Messages, Database Mail and Proxies</td><td>All three together. If one fails, none is copied. Passwords must be entered by hand where Sync History says PASSWORD NEEDED.</td></tr>
+                    <tr><td>Operators, Alerts</td><td>SQL Agent operators and alerts</td></tr>
+                    <tr><td>SQL Agent Jobs</td><td>Jobs with their steps and schedules. They are always <strong>disabled</strong> on the secondaries.</td></tr>
+                    <tr><td>Linked Servers</td><td>The definitions. Add login mappings that use a password by hand on each secondary.</td></tr>
+                    <tr><td>Interval (minutes)</td><td>How often the Worker service syncs this group</td></tr>
+                    <tr><td>Exclude Logins, Exclude Jobs</td><td>Names to leave out, for example <code>["login1","login2"]</code>. Exclude jobs that must stay enabled on both servers.</td></tr>
+                </tbody>
+            </table>
+            <h5>Pause or delete a group</h5>
+            <p class="mb-0">To pause scheduled syncs, edit the group and clear <strong>Active</strong>. Only an inactive group can be deleted. This also deletes its sync history and email settings, and cannot be undone.</p>
+        </div></section>
+
+        <section class="help-topic card shadow-sm mb-3" id="sync"><div class="card-body">
+            <h4>Sync Now</h4>
+            <p><strong>Sync Now</strong> on the Dashboard or under Sync Groups starts a sync at once. A window shows how many objects were created, updated or failed.</p>
+            <div class="alert alert-warning py-2">This changes the secondary servers. If an object differs, the version of the primary replaces it. Run <strong>Validate</strong> first if you are not sure.</div>
+            <ul class="mb-0">
+                <li>Objects that exist only on a secondary are not deleted. Existing mail accounts, mail profiles and proxies are not changed.</li>
+                <li>Before each run, SqlSync checks that the primary really is the primary. If it is not, the run is <strong>Skipped</strong> and nothing is copied.</li>
+                <li>Servers without Always On are never synced on a schedule. Use <strong>Sync Now</strong> for them, for example when you move to a new SQL Server version.</li>
+            </ul>
+        </div></section>
+
+        <section class="help-topic card shadow-sm mb-3" id="validate"><div class="card-body">
+            <h4>Validate</h4>
+            <p>Compares the primary with every secondary. It only reads and never changes anything. The button offers two lists:</p>
+            <ul>
+                <li><strong>Objects SqlSync can sync</strong>: a sync can correct these differences.</li>
+                <li><strong>Objects SqlSync does not sync</strong>: certificates, server settings, server triggers, credentials and <code>public</code> permissions. Correct these by hand.</li>
+            </ul>
+            <table class="table table-sm mb-0">
+                <thead><tr><th>Status</th><th>Meaning</th></tr></thead>
+                <tbody>
+                    <tr><td>InSync</td><td>The same on both servers</td></tr>
+                    <tr><td>Missing</td><td>Not on the secondary</td></tr>
+                    <tr><td>Differs</td><td>On both servers, but not the same. The Detail column says what differs.</td></tr>
+                    <tr><td>Role granted diffs</td><td>The server role members are different</td></tr>
+                    <tr><td>Error</td><td>Could not be compared. The Detail column gives the reason.</td></tr>
+                </tbody>
+            </table>
+        </div></section>
+
+        <section class="help-topic card shadow-sm mb-3" id="history"><div class="card-body">
+            <h4>Sync History</h4>
+            <p>Lists the latest 100 runs. Click the button at the end of a row to see every object of that run, with the reason for each failure.</p>
+            <table class="table table-sm">
+                <thead><tr><th>Status</th><th>Meaning</th></tr></thead>
+                <tbody>
+                    <tr><td>Success</td><td>Everything was synced</td></tr>
+                    <tr><td>PartialSuccess</td><td>Some objects failed, or a secondary could not be reached. Open the run to see which.</td></tr>
+                    <tr><td>Failed</td><td>The run stopped, usually because the primary could not be reached</td></tr>
+                    <tr><td>Skipped</td><td>The primary of the group is not the real primary now. Nothing was copied.</td></tr>
+                </tbody>
+            </table>
+            @if (isSysAdmin)
+            {
+                <p class="mb-0"><strong>Purge Old Logs</strong> permanently deletes runs older than the number of days you enter.</p>
+            }
+        </div></section>
+
+        <section class="help-topic card shadow-sm mb-3" id="reports"><div class="card-body">
+            <h4>Email Reports</h4>
+            <p>Sends the sync results of a group by email. Database Mail must work on the server that holds the SqlSync database.</p>
+            <ol>
+                <li>Click <strong>Configure Group</strong> and choose a group.</li>
+                <li>Enter the recipients, separated by semicolons, and the exact Database Mail profile name.</li>
+                <li>Tick <strong>Enable Email Reports</strong> and choose when to send: after each sync, only on a failure or warning, or once a day.</li>
+                <li>Click <strong>Save</strong>.</li>
+            </ol>
+            <p class="mb-0"><strong>Preview</strong> shows the report without sending it. <strong>Send Now</strong> sends it at once. <strong>Email History</strong> shows what was sent, with any errors.</p>
+        </div></section>
+
+        <section class="help-topic card shadow-sm mb-3" id="account"><div class="card-body">
+            <h4>Your Account</h4>
+            <ul>
+                <li><strong>Windows sign-in:</strong> if your Windows account or one of its AD groups is registered, SqlSync signs you in automatically. Your password is managed in Windows.</li>
+                <li><strong>Username and password:</strong> use <strong>Change Password</strong> at the bottom of the menu to change your password. It needs at least 6 characters.</li>
+                <li><strong>Use another account:</strong> click <strong>Logout</strong>, then sign in on the page that opens.</li>
+            </ul>
+            <table class="table table-sm mb-0">
+                <thead><tr><th>Role</th><th>What it can do</th></tr></thead>
+                <tbody>
+                    <tr><td>SysAdmin</td><td>Everything, for all groups</td></tr>
+                    <tr><td>User</td><td>Validate, sync, edit and see the history of assigned sync groups. No access to Instances, mismatches or User Management.</td></tr>
+                </tbody>
+            </table>
+        </div></section>
+
+        @if (isSysAdmin)
+        {
+            <section class="help-topic card shadow-sm mb-3" id="instances"><div class="card-body">
+                <h4>Instances</h4>
+                <h5>Add a SQL Server</h5>
+                <ol>
+                    <li>Click <strong>Add Instance</strong> and enter its name, such as <code>SERVER1</code> or <code>SERVER1\INSTANCE</code>. The connection string is filled in for you.</li>
+                    <li>Choose the role. In an Availability Group it must be the real role of the server.</li>
+                    <li>Choose how SqlSync signs in:
+                        <ul>
+                            <li><strong>SQL Server login</strong>: enter the login after <code>User Id=</code> and its password in the Password box.</li>
+                            <li><strong>Windows account</strong>: SqlSync uses the accounts that the website and the Worker service run under. Do not enter a Windows name after <code>User Id=</code>.</li>
+                        </ul>
+                    </li>
+                    <li>Click <strong>Test Connection</strong>, then save.</li>
+                </ol>
+                <p>The account needs <code>sysadmin</code> on the server, or equivalent permissions.</p>
+                <h5>Remove a SQL Server</h5>
+                <p class="mb-0">First remove it from all sync groups. Then deactivate it. An inactive instance can be deleted permanently.</p>
+            </div></section>
+
+            <section class="help-topic card shadow-sm mb-3" id="mismatches"><div class="card-body">
+                <h4>Role Mismatches and Failover</h4>
+                <p>The Worker service regularly compares the role of each server in SqlSync with its real AG role. Differences are listed in the <strong>Mismatch Log</strong>.</p>
+                <h5>After a failover</h5>
+                <ol>
+                    <li>Check in SQL Server which server is the primary now.</li>
+                    <li>Note which SQL Agent jobs are enabled on the old primary, and enable the ones you need on the new primary. Do this before step 4, because the next sync disables them on the old primary.</li>
+                    <li>Under <strong>Instances</strong>, click <strong>Fix</strong> for each affected server, or edit its role.</li>
+                    <li>Edit each affected sync group and choose the new <strong>Primary Instance</strong> and the secondaries.</li>
+                    <li>Run <strong>Validate</strong>, then <strong>Sync Now</strong>.</li>
+                </ol>
+                <p class="mb-0"><strong>Purge Old Records</strong> deletes only resolved mismatches.</p>
+            </div></section>
+
+            <section class="help-topic card shadow-sm mb-3" id="mismatch-alerts"><div class="card-body">
+                <h4>Mismatch Alerts</h4>
+                <p>Chooses who gets an email when a role mismatch is found and when it is resolved. These recipients are separate from Email Reports.</p>
+                <p class="mb-0">Click <strong>Add Recipient</strong>, enter the addresses and the Database Mail profile, save, and then click <strong>Test</strong>. Without an enabled recipient, nobody is told about a mismatch by email.</p>
+            </div></section>
+
+            <section class="help-topic card shadow-sm mb-3" id="users"><div class="card-body">
+                <h4>User Management</h4>
+                <ul>
+                    <li><strong>Add User</strong>: a person who signs in with a username and password.</li>
+                    <li><strong>Add AD User or Group</strong>: a Windows account or AD group, entered as <code>DOMAIN\Name</code>. Members of a registered group do not need their own record.</li>
+                </ul>
+                <p>A person with the role <strong>User</strong> sees nothing until you edit the record and tick sync groups.</p>
+                <h5>Good to know</h5>
+                <ul class="mb-0">
+                    <li>Someone who matches several records gets the highest role and the sync groups of all of them.</li>
+                    <li>To block a person completely, deactivate their record and remove them from every registered AD group.</li>
+                    <li>Keep at least one SysAdmin with a password, in case Active Directory is not available.</li>
+                    <li>Do not register very large groups such as Domain Users.</li>
+                    <li>Users are deactivated, not deleted. To let someone in again, edit the record and tick <strong>Active</strong>.</li>
+                </ul>
+            </div></section>
+        }
+
+        <section class="help-topic card shadow-sm mb-3" id="problems"><div class="card-body">
+            <h4>Common Problems</h4>
+            <dl class="mb-0">
+                <dt>"Your Windows account is not yet registered"</dt>
+                <dd>@(isSysAdmin ? "Add the account or one of its AD groups under User Management, or check that the record is active." : "Ask an administrator to register your account or one of your AD groups.") After a change in AD, sign out of Windows and in again.</dd>
+                <dt>The browser asks for a Windows name and password</dt>
+                <dd>The address of SqlSync is not in the Local intranet sites of the browser. Add it there, or cancel to sign in with a username and password.</dd>
+                <dt>A sync was Skipped</dt>
+                <dd>@if (isSysAdmin) { <text>The role of the primary is not correct, usually after a failover. See <a href="#mismatches">Role Mismatches and Failover</a>.</text> } else { <text>The role of the primary is not correct, usually after a failover. Tell an administrator.</text> }</dd>
+                <dt>A sync is PartialSuccess</dt>
+                <dd>Open the run under Sync History and read the Message column of the failed objects.</dd>
+                <dt>A group is never synced on its schedule</dt>
+                <dd>Check that the group is active and that its servers are in an Availability Group. Servers without Always On sync only with <strong>Sync Now</strong>. If all groups are affected, the Worker service may be stopped.</dd>
+                <dt>A copied job does not run on the secondary</dt>
+                <dd>This is intended. Jobs are disabled on secondaries so that they do not run twice.</dd>
+                <dt>No email arrives</dt>
+                <dd>Look for an error under Email Reports &gt; Email History. Check that the mail profile name is exact, including upper and lower case.</dd>
+                @if (isSysAdmin)
+                {
+                    <dt>Test Connection fails</dt>
+                    <dd>Check the server name, that SQL Server is running, and the firewall. For a named instance, SQL Server Browser may be needed. With a Windows account, the account shown on the page needs access to that server.</dd>
+                }
+            </dl>
+        </div></section>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+(function () {
+    const box = document.getElementById('helpSearch');
+    const topics = [...document.querySelectorAll('.help-topic')];
+    box.addEventListener('input', function () {
+        const words = box.value.toLowerCase().split(/\s+/).filter(w => w);
+        let found = 0;
+        topics.forEach(function (t) {
+            const match = words.every(w => t.textContent.toLowerCase().includes(w));
+            t.classList.toggle('d-none', !match);
+            document.querySelector('#helpMenu a[href="#' + t.id + '"]').classList.toggle('d-none', !match);
+            if (match) found++;
+        });
+        document.getElementById('helpNone').classList.toggle('d-none', found > 0);
+    });
+    // A link to a topic that the search has hidden shows all topics again.
+    window.addEventListener('hashchange', function () {
+        const target = topics.find(t => '#' + t.id === location.hash);
+        if (!target || !target.classList.contains('d-none')) return;
+        box.value = '';
+        box.dispatchEvent(new Event('input'));
+        target.scrollIntoView();
+    });
+})();
+</script>
+}
